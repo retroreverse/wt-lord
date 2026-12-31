@@ -27,7 +27,7 @@ import iscab
 ROOT = Path(os.environ.get('DEDOS_ROOT', HERE.parents[2]))
 GAME_ZIP = ROOT / 'research/door-trials/classic-doors/wt-lord/wtlord29.zip'
 WCBASIC_ZIP = Path(os.environ.get(
-    'WCBASIC5_ZIP', '/home/retroreverse/Claude/ibw/bbs/addons/WILDCAT/WCBASIC5.ZIP'))
+    'WCBASIC5_ZIP', os.path.join(os.environ.get('RETRO_WORKSPACE', '.'), 'addons/WILDCAT/WCBASIC5.ZIP')))
 MFC42 = Path(os.environ.get(
     'MFC42_DLL', ROOT / 'research/tri-diff-harness/wine-nt/seed/MFC42.DLL'))
 PINS = {
