@@ -1,0 +1,1860 @@
+' =============================================================================
+' LORDLIB.WCC - Wildcat! Tournament LORD 2.90c IGM Support Library
+' =============================================================================
+' Shared library (LORDLIB.WCX) providing player/monster/mail I/O, color code
+' translation, chat wall, display helpers, and IGM kit initialization for
+' WT-LORD and third-party In-Game Modules (IGMs).
+' =============================================================================
+
+lib "lordlib"
+#include "cmdline.wch"
+
+declare function GetTickCount dll "kernel32" as integer
+declare sub Sleep dll "kernel32" (byval ms as integer)
+
+' -----------------------------------------------------------------------------
+' Exported Record Definitions (LORDLIB ABI)
+' -----------------------------------------------------------------------------
+
+type TWALLINFO
+  Title as string*40
+  Divider as string*78
+  Colors(3) as string*5
+  DefaultFile as string*15
+  ActionPrompt as string*80
+  EntryPrompt as string*80
+  CancelMsg as string*80
+end type
+
+type MAILINFO
+  Header as string*100
+  Body as string*700
+  Sender as string*20
+  SenderRec as boolean
+  MailType as boolean
+  InUse as boolean
+  Pad1 as string*255                 ' reserved record padding
+  Pad2 as string*255
+  Pad3 as string*190
+end type
+
+type PLAYERINFO
+  Name as string*40
+  Pad1 as string*54                  ' LORDUSER.DAT layout padding
+  HitPoints as short
+  MaxHitPoints as short
+  Pad2 as string*2
+  Weapon as string*20
+  Armour as string*20
+  Pad3 as string*1
+  ForestFights as byte
+  PlayerFights as byte
+  GoldInHand as integer
+  GoldInBank as integer
+  Defense as short
+  Strength as short
+  Charm as short
+  Pad4 as string*3
+  Level as byte
+  Pad5 as string*1
+  AtInn as boolean
+  Gems as short
+  Experience as integer
+  Sex as byte
+  Pad6 as string*5
+  OnNow as boolean
+  Pad7 as string*14
+  LastOnTime as string*7
+  ClassNumber as byte
+  HasHorse as boolean
+  Pad8 as string*3
+  TimesWon as byte
+  KnightSkill as byte
+  MysticSkill as byte
+  ThiefSkill as byte
+  KnightUses as byte
+  MysticUses as byte
+  ThiefUses as byte
+  Pad9 as string*8
+  RecordNumber as byte
+  Pad10 as string*1
+end type
+
+type MONSTERINFO
+  Pad1 as string*60                  ' ILENEMY.DAT layout padding
+  Strength as integer
+  Gold as integer
+  Pad2 as string*60
+  Experience as integer
+  Pad3 as string*104
+end type
+
+type TIGMINFO
+  Pad1 as string*255                 ' LORDIGM.DAT layout padding
+  Pad2 as string*183
+end type
+
+' -----------------------------------------------------------------------------
+' Module Globals
+' -----------------------------------------------------------------------------
+
+dim RegMagic as integer              ' runtime registration token
+dim RegCheck as short                ' must match RegMagic when kit is valid
+dim DevName as string                ' authorized IGM developer name
+dim DevNumber as integer             ' authorized IGM developer number
+dim MailFilePath as string           ' active MAIL#.DAT path
+dim LordPath as string               ' WT-LORD data directory (trailing \)
+dim ReservedBuf(1 to 119) as integer ' reserved global storage
+dim CurMail as MAILINFO
+dim CurPlayer as PLAYERINFO
+dim TempPlayer as PLAYERINFO
+dim CurMonster as MONSTERINFO
+dim PlayerRecNum as integer
+dim HasFairy as boolean
+dim IsRegistered as boolean
+dim IgmRecNum as integer
+dim CurIgm as TIGMINFO
+dim KitDevNum as integer
+dim KitDevName as string
+dim KitRegCode as string
+
+' -----------------------------------------------------------------------------
+' Internal & Exported Declarations
+' -----------------------------------------------------------------------------
+
+declare function InitIgm as boolean
+declare function LoadPlayer as boolean
+declare function OpenPlayerFile as integer
+declare function SavePlayer as boolean
+declare function LoadIgmInfo as boolean
+declare function LoadMonster(byval MonsterNum as integer) as short
+declare function GetMonsterAttack as integer
+declare sub ViewStats
+declare sub ReturnFairy(byval KeepFairy as boolean)
+declare sub CheckIntoInn
+declare sub ShowPeopleOn
+declare sub ChatWall(byval WallFile as string, WallInfo as TWALLINFO)
+declare sub WriteLog(byval Entry as string)
+declare sub SendMail(byval TargetRec as integer, byval BodyText as string)
+declare sub SendSystemMail(byval TargetRec as integer, byval BodyText as string)
+declare function SexVars(byval MaleText as string, byval FemaleText as string) as string
+declare function GetHighPlayer as integer
+declare function FindGold as integer
+declare function FindExp as integer
+declare function FindGem as integer
+
+declare function GETLORDKITVERSION lib "lordlib" as string
+declare sub AWMAIL lib "lordlib"(TargetRec as integer, byval MailType as integer, BodyText as string, byval SenderTag as string, DataPath as string, MailRec as MAILINFO, SenderRec as PLAYERINFO)
+declare sub ARETURNFAIRY lib "lordlib"(KeepFairy as boolean, DataPath as string, PlayerRec as PLAYERINFO)
+declare function CharHashValue(byval Ch as string, byval MagicKey as integer) as integer
+declare function VerifyKitCode(RegCode as string, AuthorName as string, AuthorNum as integer) as boolean
+declare sub ValidateKitReg(RegCode as string, AuthorName as string, AuthorNum as integer)
+declare function ASAVEPLAYERINFO lib "lordlib"(PlayerRec as PLAYERINFO, RecNum as integer, DataPath as string) as boolean
+declare function ALOADPLAYERINFO lib "lordlib"(PlayerRec as PLAYERINFO, RecNum as integer, DataPath as string) as boolean
+declare function AINITIGM lib "lordlib"(byval DataPath as string, byval RecNum as integer, byval FairyFlag as boolean, byval RegFlag as boolean, byval AuthorNum as integer, byval AuthorName as string, byval RegCode as string) as boolean
+declare function BINITIGM lib "lordlib"(DataPath as string, RecNum as integer, IgmSlot as integer, FairyFlag as boolean, RegFlag as boolean, AuthorNum as integer, AuthorName as string, RegCode as string) as boolean
+declare function GETKEY lib "lordlib" as string
+declare sub MOREPROMPT lib "lordlib"
+declare sub LORDLINE lib "lordlib"(byval ColorCode as string)
+declare function FindLordCode(byval Text as string, byval CodeChar as string) as integer
+declare function REPLACE lib "lordlib"(byval Source as string, FindStr as string, ReplaceStr as string, byval MaxCount as integer) as string
+declare function ATTOLORD lib "lordlib"(byval Text as string) as string
+declare function LORDTOAT lib "lordlib"(Text as string) as string
+declare sub AVIEWSTATS lib "lordlib"(PlayerRec as PLAYERINFO)
+declare function GETATTACK lib "lordlib"(PlayerRec as PLAYERINFO) as integer
+declare function ALOADMONSTER lib "lordlib"(PlayerRec as PLAYERINFO, MonsterRec as MONSTERINFO, MonsterNum as integer, DataPath as string) as boolean
+declare function AGETHIGHPLAYER lib "lordlib"(DataPath as string) as integer
+declare function VisibleLen(Text as string) as integer
+declare sub CENTER lib "lordlib"(byval Row as integer, byval Text as string)
+declare sub ASHOWPEOPLEON lib "lordlib"(DataPath as string)
+declare function AOPENPLAYERFILE lib "lordlib"(byval DataPath as string) as integer
+declare function AGETMONSTERATTACK lib "lordlib"(MonsterRec as MONSTERINFO, PlayerRec as PLAYERINFO) as integer
+declare function GETRANDOMNUMBER lib "lordlib"(byval MaxVal as integer) as integer
+declare function NOAT lib "lordlib"(Text as string) as string
+declare sub ACHATWALL lib "lordlib"(DataPath as string, PlayerRec as PLAYERINFO, WallFile as string, WallInfo as TWALLINFO)
+declare function INKEYMASK lib "lordlib"(Prompt as string, byval MaxLen as integer, byval EchoStars as boolean, byval ConvertLord as boolean) as string
+declare sub AWRITELOG lib "lordlib"(Entry as string, DataPath as string)
+declare sub GOTOXY lib "lordlib"(byval Row as byte, byval Col as byte)
+declare function ASEXVARS lib "lordlib"(PlayerRec as PLAYERINFO, MaleText as string, FemaleText as string) as string
+declare function GETCOLORCODECOUNT lib "lordlib"(byval Text as string) as integer
+declare sub PRINTS lib "lordlib"(byval Text as string, byval DelayMs as integer)
+declare function UPPERLOWER lib "lordlib"(byval Text as string) as string
+declare function MASTERSYSOP lib "lordlib" as boolean
+declare function SECURITYLEVELISVALID lib "lordlib"(byval SecName as string) as boolean
+declare function DIFFERENCEINDAYS lib "lordlib"(DateA as datetime, DateB as datetime) as integer
+declare sub SHOWFILE lib "lordlib"(byval FilePath as string, byval UseMore as boolean)
+declare function DAYOFWEEK lib "lordlib" as string
+declare function ITGETFILESIZE lib "lordlib"(byval FileName as string) as integer
+declare function ALOADIGMINFO lib "lordlib"(IgmRec as TIGMINFO, DataPath as string) as boolean
+declare function IsPlayerOnline(PlayerRec as PLAYERINFO) as boolean
+declare function AFINDGOLD lib "lordlib"(PlayerRec as PLAYERINFO, DataPath as string) as integer
+declare function AFINDEXP lib "lordlib"(PlayerRec as PLAYERINFO, DataPath as string) as integer
+declare function AFINDGEM lib "lordlib"(PlayerRec as PLAYERINFO) as integer
+
+' Initialize runtime registration token
+RegMagic = Int(Rnd(1.0) * 15234.0) + 10341
+RegCheck = 0
+
+' =============================================================================
+' Internal Convenience Wrappers (using module-level state)
+' =============================================================================
+
+function InitIgm as boolean
+  InitIgm = BINITIGM(LordPath, PlayerRecNum, IgmRecNum, HasFairy, IsRegistered, KitDevNum, KitDevName, KitRegCode)
+end function
+
+function LoadPlayer as boolean
+  LoadPlayer = ALOADPLAYERINFO(CurPlayer, PlayerRecNum, LordPath)
+end function
+
+function OpenPlayerFile as integer
+  OpenPlayerFile = open LordPath + "LordUser.Dat" for random len=219
+end function
+
+function SavePlayer as boolean
+  SavePlayer = ASAVEPLAYERINFO(CurPlayer, PlayerRecNum, LordPath)
+end function
+
+function LoadIgmInfo as boolean
+  LoadIgmInfo = ALOADIGMINFO(CurIgm, LordPath)
+end function
+
+function LoadMonster(byval MonsterNum as integer) as short
+  LoadMonster = ALOADMONSTER(CurPlayer, CurMonster, MonsterNum, LordPath)
+end function
+
+function GetMonsterAttack as integer
+  GetMonsterAttack = AGETMONSTERATTACK(CurMonster, CurPlayer)
+end function
+
+sub ViewStats
+  AVIEWSTATS CurPlayer
+end sub
+
+sub ReturnFairy(byval KeepFairy as boolean)
+  ARETURNFAIRY KeepFairy, LordPath, CurPlayer
+end sub
+
+sub CheckIntoInn
+  CurPlayer.AtInn = 10
+end sub
+
+sub ShowPeopleOn
+  ASHOWPEOPLEON LordPath
+end sub
+
+sub ChatWall(byval WallFile as string, WallInfo as TWALLINFO)
+  ACHATWALL LordPath, CurPlayer, WallFile, WallInfo
+end sub
+
+sub WriteLog(byval Entry as string)
+  AWRITELOG Entry, LordPath
+end sub
+
+sub SendMail(byval TargetRec as integer, byval BodyText as string)
+  AWMAIL TargetRec, 1, BodyText, "", LordPath, CurMail, CurPlayer
+end sub
+
+sub SendSystemMail(byval TargetRec as integer, byval BodyText as string)
+  AWMAIL TargetRec, 4, BodyText, "", LordPath, CurMail, CurPlayer
+end sub
+
+function SexVars(byval MaleText as string, byval FemaleText as string) as string
+  SexVars = ASEXVARS(CurPlayer, MaleText, FemaleText)
+end function
+
+function GetHighPlayer as integer
+  GetHighPlayer = AGETHIGHPLAYER(LordPath)
+end function
+
+function FindGold as integer
+  FindGold = AFINDGOLD(CurPlayer, LordPath)
+end function
+
+function FindExp as integer
+  FindExp = AFINDEXP(CurPlayer, LordPath)
+end function
+
+function FindGem as integer
+  FindGem = AFINDGEM(CurPlayer)
+end function
+
+' =============================================================================
+' Exported Library Routines - Kit Version, Mail & IGM Handshake
+' =============================================================================
+
+' Returns the WT-LORD IGM Developer Kit version string.
+function GETLORDKITVERSION as string
+  GETLORDKITVERSION = "2.50"
+end function
+
+' Appends a mail message to the target player's MAIL#.DAT file.
+sub AWMAIL(TargetRec as integer, byval MailType as integer, BodyText as string, byval SenderTag as string, DataPath as string, MailRec as MAILINFO, SenderRec as PLAYERINFO)
+  dim RecIdx as integer
+  dim ScanRec as MAILINFO
+  dim MsgBody as string
+  dim MailFile as integer
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  if TargetRec < 0 or TargetRec > 200 then
+    exit sub
+  end if
+  close
+  MailFilePath = DataPath + "MAIL" + Str(TargetRec) + ".DAT"
+  MsgBody = BodyText
+  close
+  MailFile = open MailFilePath for random len=1523
+  if MailFile = 0 then
+    exit sub
+  end if
+  RecIdx = 0
+  do until Eof(MailFile)
+    Inc RecIdx
+    get #MailFile, RecIdx, ScanRec
+    if ScanRec.InUse = False then
+      goto WriteMailRec
+    end if
+  loop
+  Inc RecIdx
+WriteMailRec:
+  if MsgBody = "" then
+    MsgBody = ".......?"
+  end if
+  MailRec.Body = MsgBody
+  MailRec.Header = SenderRec.Name
+  MailRec.MailType = MailType
+  MailRec.InUse = True
+  MailRec.Sender = SenderTag
+  MailRec.SenderRec = SenderRec.RecordNumber
+  put #MailFile, RecIdx, MailRec
+  close
+  MailFilePath = DataPath + "MAIL" + Str(SenderRec.RecordNumber) + ".DAT"
+end sub
+
+' Writes the LORDIGM.<node> return dropfile indicating fairy possession.
+sub ARETURNFAIRY(KeepFairy as boolean, DataPath as string, PlayerRec as PLAYERINFO)
+  dim FairyText as string
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  close
+  if KeepFairy then
+    FairyText = "YES"
+  else
+    FairyText = "NO"
+  end if
+  open DataPath + "LordIgm." + Str(GetNode) for output as #1
+  print #1, PlayerRec.RecordNumber
+  print #1, FairyText
+  print #1, "NO"
+  close
+end sub
+
+' =============================================================================
+' IGM Developer Kit Registration Verification
+' =============================================================================
+
+' Maps a single ASCII character to its registration hash weight.
+function CharHashValue(byval Ch as string, byval MagicKey as integer) as integer
+  if MagicKey <> 7361946 then
+    exit function
+  end if
+  if Len(Ch) > 1 then
+    Ch = Left(Ch, 1)
+  end if
+  select case Ch
+    case "!"
+      CharHashValue = 169
+    case Chr(34)
+      CharHashValue = 57
+    case "#"
+      CharHashValue = 242
+    case "$"
+      CharHashValue = 175
+    case "%"
+      CharHashValue = 143
+    case "&"
+      CharHashValue = 105
+    case "'"
+      CharHashValue = 268
+    case "("
+      CharHashValue = 246
+    case ")"
+      CharHashValue = 223
+    case "*"
+      CharHashValue = 52
+    case "+"
+      CharHashValue = 257
+    case ","
+      CharHashValue = 213
+    case "-"
+      CharHashValue = 154
+    case "."
+      CharHashValue = 91
+    case "/"
+      CharHashValue = 4
+    case "0"
+      CharHashValue = 27
+    case "1"
+      CharHashValue = 109
+    case "2"
+      CharHashValue = 44
+    case "3"
+      CharHashValue = 49
+    case "4"
+      CharHashValue = 296
+    case "5"
+      CharHashValue = 133
+    case "6"
+      CharHashValue = 35
+    case "7"
+      CharHashValue = 1
+    case "8"
+      CharHashValue = 2
+    case "9"
+      CharHashValue = 113
+    case ":"
+      CharHashValue = 159
+    case ";"
+      CharHashValue = 171
+    case "<"
+      CharHashValue = 180
+    case "="
+      CharHashValue = 182
+    case ">"
+      CharHashValue = 198
+    case "?"
+      CharHashValue = 135
+    case "@"
+      CharHashValue = 17
+    case "A"
+      CharHashValue = 234
+    case "B"
+      CharHashValue = 240
+    case "C"
+      CharHashValue = 155
+    case "D"
+      CharHashValue = 90
+    case "E"
+      CharHashValue = 262
+    case "F"
+      CharHashValue = 218
+    case "G"
+      CharHashValue = 286
+    case "H"
+      CharHashValue = 277
+    case "I"
+      CharHashValue = 161
+    case "J"
+      CharHashValue = 42
+    case "K"
+      CharHashValue = 138
+    case "L"
+      CharHashValue = 70
+    case "M"
+      CharHashValue = 258
+    case "N"
+      CharHashValue = 62
+    case "O"
+      CharHashValue = 233
+    case "P"
+      CharHashValue = 253
+    case "Q"
+      CharHashValue = 299
+    case "R"
+      CharHashValue = 183
+    case "S"
+      CharHashValue = 117
+    case "T"
+      CharHashValue = 79
+    case "U"
+      CharHashValue = 89
+    case "V"
+      CharHashValue = 252
+    case "W"
+      CharHashValue = 7
+    case "X"
+      CharHashValue = 112
+    case "Y"
+      CharHashValue = 203
+    case "Z"
+      CharHashValue = 16
+    case "["
+      CharHashValue = 275
+    case "\"
+      CharHashValue = 82
+    case "]"
+      CharHashValue = 81
+    case "^"
+      CharHashValue = 176
+    case "_"
+      CharHashValue = 207
+    case "`"
+      CharHashValue = 251
+    case "a"
+      CharHashValue = 217
+    case "b"
+      CharHashValue = 145
+    case "c"
+      CharHashValue = 61
+    case "d"
+      CharHashValue = 140
+    case "e"
+      CharHashValue = 137
+    case "f"
+      CharHashValue = 284
+    case "g"
+      CharHashValue = 32
+    case "h"
+      CharHashValue = 179
+    case "i"
+      CharHashValue = 115
+    case "j"
+      CharHashValue = 220
+    case "k"
+      CharHashValue = 108
+    case "l"
+      CharHashValue = 45
+    case "m"
+      CharHashValue = 67
+    case "n"
+      CharHashValue = 127
+    case "o"
+      CharHashValue = 225
+    case "p"
+      CharHashValue = 103
+    case "q"
+      CharHashValue = 50
+    case "r"
+      CharHashValue = 197
+    case "s"
+      CharHashValue = 147
+    case "t"
+      CharHashValue = 19
+    case "u"
+      CharHashValue = 209
+    case "v"
+      CharHashValue = 151
+    case "w"
+      CharHashValue = 271
+    case "x"
+      CharHashValue = 21
+    case "y"
+      CharHashValue = 289
+    case "z"
+      CharHashValue = 204
+    case "{"
+      CharHashValue = 263
+    case "|"
+      CharHashValue = 174
+    case "}"
+      CharHashValue = 53
+    case "~"
+      CharHashValue = 245
+    case else
+      CharHashValue = 142
+  end select
+end function
+
+' Computes and compares the hex checksum for an IGM kit registration key.
+function VerifyKitCode(RegCode as string, AuthorName as string, AuthorNum as integer) as boolean
+  dim CharVal as integer
+  dim Idx as integer
+  dim HashSum as integer
+  dim SeedStr as string
+  SeedStr = Str(AuthorNum) + AuthorName
+  if Len(SeedStr) < 1 or Len(AuthorName) < 4 then
+    VerifyKitCode = False
+    exit function
+  end if
+  do
+    Idx = Idx + 1
+    CharVal = CharHashValue(Right(Left(SeedStr, Idx), 1), 7361946)
+    CharVal = CharVal + 39
+    CharVal = CharVal * 3
+    CharVal = CharVal - 4
+    CharVal = CharVal * CharVal
+    HashSum = HashSum + CharVal
+  loop until Idx = Len(SeedStr)
+  SeedStr = Right(Hex(HashSum), Len(Hex(HashSum)) - 2)
+  if SeedStr = RegCode then
+    VerifyKitCode = True
+  else
+    VerifyKitCode = False
+  end if
+end function
+
+' Activates library calls if the supplied IGM kit registration is valid.
+sub ValidateKitReg(RegCode as string, AuthorName as string, AuthorNum as integer)
+  DevName = AuthorName
+  DevNumber = AuthorNum
+  if VerifyKitCode(RegCode, AuthorName, AuthorNum) then
+    RegCheck = RegMagic
+  else
+    RegCheck = 0
+    print "@04@* Invalid Kit Registration *"
+    Delay 1.0
+  end if
+end sub
+
+' =============================================================================
+' Player Record & IGM Startup / Teardown
+' =============================================================================
+
+' Saves a player record back to LORDUSER.DAT at the given 1-based slot.
+function ASAVEPLAYERINFO(PlayerRec as PLAYERINFO, RecNum as integer, DataPath as string) as boolean
+  dim PlayerFile as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  close
+  if RecNum > 200 or RecNum < 1 then
+    ASAVEPLAYERINFO = False
+  else
+    PlayerFile = open DataPath + "lorduser.dat" for random len=219
+    if PlayerFile < 1 then
+      ASAVEPLAYERINFO = False
+    else
+      put #PlayerFile, RecNum, PlayerRec
+      close
+      ASAVEPLAYERINFO = True
+    end if
+  end if
+end function
+
+' Loads a player record from LORDUSER.DAT at the given 1-based slot.
+function ALOADPLAYERINFO(PlayerRec as PLAYERINFO, RecNum as integer, DataPath as string) as boolean
+  dim PlayerFile as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  close
+  if RecNum > 200 or RecNum < 1 then
+    ALOADPLAYERINFO = False
+  else
+    PlayerFile = open DataPath + "lorduser.dat" for random len=219
+    if PlayerFile < 1 then
+      ALOADPLAYERINFO = False
+    else
+      get #PlayerFile, RecNum, PlayerRec
+      close
+      ALOADPLAYERINFO = True
+    end if
+  end if
+end function
+
+' Legacy IGM initializer (reads LORDIGM.<node> dropfile, deletes it, validates kit).
+function AINITIGM(byval DataPath as string, byval RecNum as integer, byval FairyFlag as boolean, byval RegFlag as boolean, byval AuthorNum as integer, byval AuthorName as string, byval RegCode as string) as boolean
+  dim UnusedLine as string           ' (sic) unused local
+  dim FairyStr as string
+  dim RegStr as string
+  close
+  if Exists(DataPath + "LORDIGM." + Str(GetNode)) then
+    close
+    open DataPath + "LordIgm." + Str(GetNode) for input as #7
+    input #7, RecNum
+    input #7, FairyStr
+    input #7, RegStr
+    close
+    if FairyStr = "YES" then
+      FairyFlag = True
+    else
+      FairyFlag = False
+    end if
+    if RegStr = "YES" then
+      RegFlag = True
+    else
+      RegFlag = False
+    end if
+    Kill DataPath + "LordIgm." + Str(GetNode)
+    AINITIGM = True
+    ValidateKitReg RegCode, AuthorName, AuthorNum
+  else
+    AINITIGM = False
+  end if
+end function
+
+' Extended IGM initializer returning player record, IGM slot, fairy, and reg flags.
+function BINITIGM(DataPath as string, RecNum as integer, IgmSlot as integer, FairyFlag as boolean, RegFlag as boolean, AuthorNum as integer, AuthorName as string, RegCode as string) as boolean
+  dim IgmSlotStr as string
+  dim FairyStr as string
+  dim RegStr as string
+  close
+  if Exists(DataPath + "LORDIGM." + Str(GetNode)) then
+    close
+    open DataPath + "LordIgm." + Str(GetNode) for input as #7
+    input #7, RecNum
+    input #7, FairyStr
+    input #7, RegStr
+    input #7, IgmSlotStr
+    close
+    if FairyStr = "YES" then
+      FairyFlag = True
+    else
+      FairyFlag = False
+    end if
+    if RegStr = "YES" then
+      RegFlag = True
+    else
+      RegFlag = False
+    end if
+    IgmSlot = Val(IgmSlotStr)
+    Kill DataPath + "LordIgm." + Str(GetNode)
+    BINITIGM = True
+    ValidateKitReg RegCode, AuthorName, AuthorNum
+  else
+    BINITIGM = False
+  end if
+end function
+
+' =============================================================================
+' Console Input, Display & Color Code Helpers
+' =============================================================================
+
+' Waits for a keypress and returns it uppercased (~ shows kit developer info).
+function GETKEY as string
+  dim KeyCode as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  do
+    KeyCode = ReadKey(100)
+  loop until KeyCode <> 0
+  if Chr(KeyCode) = "~" then
+    print
+    print
+    print "@0F@  WT-LORD IGM DEVELOPER INFORMATION"
+    print "@02@  -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+    print
+    print "@02@  Authorized Name@0A@  :@0F@ "; DevName
+    print "@02@  Authorized Number@0A@:@0F@ "; DevNumber
+    print
+    MOREPROMPT
+  end if
+  GETKEY = Ucase(Chr(KeyCode))
+end function
+
+' Displays a <MORE> prompt, waits for a key, and erases the prompt.
+sub MOREPROMPT
+  dim DummyKey as string
+  dim ColPos as integer
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  print "@0A@<@02@MORE@0A@>";
+  ColPos = Pos
+  if ColPos - 6 < 1 then
+    ColPos = 7
+  end if
+  DummyKey = GETKEY
+  Locate Csrlin, ColPos - 6
+  print "       "
+end sub
+
+' Prints a standard 77-character LORD divider bar in the specified color.
+sub LORDLINE(byval ColorCode as string)
+  if ColorCode = "" then
+    ColorCode = "@02@"
+  end if
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  print ColorCode + "-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+end sub
+
+' Searches Text for a backtick LORD code matching CodeChar and returns its index.
+function FindLordCode(byval Text as string, byval CodeChar as string) as integer
+  dim SpareInt as integer            ' (sic) unused local
+  dim PosIdx as integer
+  dim CurChar as string
+  dim FoundPos as integer
+  PosIdx = 0
+ScanNextTick:
+  do until PosIdx > Len(Text)
+    if PosIdx > Len(Text) then
+      goto NoTickMatch
+    end if
+    Inc PosIdx
+    CurChar = Right(Left(Text, PosIdx), 1)
+    if CurChar = "`" then
+      goto CheckTickMatch
+    end if
+  loop
+  PosIdx = 0
+CheckTickMatch:
+  if PosIdx = 0 then
+  NoTickMatch:
+    FindLordCode = 0
+    FoundPos = 0
+    exit function
+  end if
+  if Left(Right(Text, Len(Text) - PosIdx), 1) <> CodeChar then
+    goto ScanNextTick
+  end if
+  if Left(Right(Text, Len(Text) - PosIdx), 1) = "`" then
+    goto ScanNextTick
+  end if
+  if Left(Right(Text, Len(Text) - PosIdx), 1) = CodeChar then
+    FindLordCode = PosIdx
+    FoundPos = PosIdx
+  else
+    FindLordCode = 0
+    FoundPos = 0
+    goto ScanNextTick
+  end if
+end function
+
+' Replaces up to MaxCount (0 = all) occurrences of FindStr with ReplaceStr.
+function REPLACE(byval Source as string, FindStr as string, ReplaceStr as string, byval MaxCount as integer) as string
+  dim MatchPos as integer
+  dim LeftPart as string
+  dim RightPart as string
+  dim WorkStr as string
+  dim Count as integer
+  dim SearchFrom as integer
+  dim ReplaceAll as boolean
+  Count = 0
+  SearchFrom = 0
+  ReplaceAll = False
+  if MaxCount = 0 then
+    ReplaceAll = True
+  end if
+  WorkStr = Source
+  do
+    Inc Count
+    MatchPos = Instr(SearchFrom, ExpandDisplayMacros(WorkStr, True), FindStr)
+    if MatchPos <> 0 then
+      LeftPart = Left(ExpandDisplayMacros(WorkStr, True), MatchPos - 1)
+      RightPart = Right(ExpandDisplayMacros(WorkStr, True), Len(ExpandDisplayMacros(WorkStr, True)) - (MatchPos + (Len(FindStr) - 1)))
+      WorkStr = LeftPart + ReplaceStr + RightPart
+      SearchFrom = MatchPos + 1
+    end if
+    if ReplaceAll then
+      MaxCount = Count + 1
+    end if
+  loop until MatchPos = 0 or Count >= MaxCount
+  REPLACE = WorkStr
+end function
+
+' Converts Wildcat! @XX@ color codes to LORD backtick (`) color codes.
+function ATTOLORD(byval Text as string) as string
+  dim Idx as integer
+  dim AtCodes(15) as string
+  dim Result as string
+  dim LordCodes(15) as string
+  Result = Text
+  AtCodes(1) = "@01@"
+  LordCodes(1) = "`1"
+  AtCodes(2) = "@02@"
+  LordCodes(2) = "`2"
+  AtCodes(3) = "@03@"
+  LordCodes(3) = "`3"
+  AtCodes(4) = "@04@"
+  LordCodes(4) = "`4"
+  AtCodes(5) = "@05@"
+  LordCodes(5) = "`5"
+  AtCodes(6) = "@06@"
+  LordCodes(6) = "`6"
+  AtCodes(7) = "@07@"
+  LordCodes(7) = "`7"
+  AtCodes(8) = "@08@"
+  LordCodes(8) = "`8"
+  AtCodes(9) = "@09@"
+  LordCodes(9) = "`9"
+  AtCodes(10) = "@0A@"
+  LordCodes(10) = "`0"
+  AtCodes(11) = "@0B@"
+  LordCodes(11) = "`!"
+  AtCodes(12) = "@0C@"
+  LordCodes(12) = "`@"
+  AtCodes(13) = "@0D@"
+  LordCodes(13) = "`#"
+  AtCodes(14) = "@0E@"
+  LordCodes(14) = "`$"
+  AtCodes(15) = "@0F@"
+  LordCodes(15) = "`%"
+  for Idx = 1 to 15
+    Result = REPLACE(Result, AtCodes(Idx), LordCodes(Idx), 0)
+  next
+  ATTOLORD = Result
+end function
+
+' Converts LORD backtick (`) color codes to Wildcat! @XX@ color codes.
+function LORDTOAT(Text as string) as string
+  dim Idx as integer
+  dim AtCodes(15) as string
+  dim Result as string
+  dim LordCodes(15) as string
+  Result = Text
+  AtCodes(1) = "@01@"
+  LordCodes(1) = "`1"
+  AtCodes(2) = "@02@"
+  LordCodes(2) = "`2"
+  AtCodes(3) = "@03@"
+  LordCodes(3) = "`3"
+  AtCodes(4) = "@04@"
+  LordCodes(4) = "`4"
+  AtCodes(5) = "@05@"
+  LordCodes(5) = "`5"
+  AtCodes(6) = "@06@"
+  LordCodes(6) = "`6"
+  AtCodes(7) = "@07@"
+  LordCodes(7) = "`7"
+  AtCodes(8) = "@08@"
+  LordCodes(8) = "`8"
+  AtCodes(9) = "@09@"
+  LordCodes(9) = "`9"
+  AtCodes(10) = "@0A@"
+  LordCodes(10) = "`0"
+  AtCodes(11) = "@0B@"
+  LordCodes(11) = "`!"
+  AtCodes(12) = "@0C@"
+  LordCodes(12) = "`@"
+  AtCodes(13) = "@0D@"
+  LordCodes(13) = "`#"
+  AtCodes(14) = "@0E@"
+  LordCodes(14) = "`$"
+  AtCodes(15) = "@0F@"
+  LordCodes(15) = "`%"
+  for Idx = 1 to 15
+    Result = REPLACE(Result, LordCodes(Idx), AtCodes(Idx), 0)
+  next
+  LORDTOAT = Result
+end function
+
+' =============================================================================
+' Player Stats, Combat Rolls & Monster Loading
+' =============================================================================
+
+' Displays the full player character sheet screen.
+sub AVIEWSTATS(PlayerRec as PLAYERINFO)
+  dim ClassName as string
+  dim SpareInt as integer            ' (sic) unused local
+  dim UnusedFlag as integer
+  dim UnusedStr as string
+  dim KnightRow as integer
+  dim MysticRow as integer
+  dim ThiefRow as integer
+  dim BottomRow as integer
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  Cls
+  close
+  ClassName = "No Skill"
+  UnusedFlag = 0
+  close
+  if PlayerRec.ClassNumber = 1 then
+    ClassName = "Death Knight"
+  end if
+  if PlayerRec.ClassNumber = 2 then
+    ClassName = "The Mystical"
+  end if
+  if PlayerRec.ClassNumber = 3 then
+    ClassName = "The Thieving"
+  end if
+  print
+  print
+  print "@0F@  ";
+  print PlayerRec.Name;
+  print "@02@'s Stats..."
+  LORDLINE "@0A@"
+  Locate 5, 1
+  print "  @02@Experience   : @0A@"; FormatNumber(PlayerRec.Experience)
+  Locate 6, 1
+  print "  @02@Level        : @0A@"; PlayerRec.Level
+  Locate 6, 40
+  print "@02@HitPoints          :(@0A@"; FormatNumber(PlayerRec.HitPoints); "@02@ of @0A@"; FormatNumber(PlayerRec.MaxHitPoints); "@02@)"
+  Locate 7, 1
+  print "  @02@Forest Fights: @0A@"; FormatNumber(PlayerRec.ForestFights)
+  Locate 7, 40
+  print "@02@Player Fights Left : @0A@"; FormatNumber(PlayerRec.PlayerFights)
+  Locate 8, 1
+  print "  @02@Gold In Hand : @0A@"; FormatNumber(PlayerRec.GoldInHand)
+  Locate 8, 40
+  print "@02@Gold In Bank       : @0A@"; FormatNumber(PlayerRec.GoldInBank)
+  Locate 9, 1
+  print "  @02@Weapon       : @0A@"; PlayerRec.Weapon
+  Locate 9, 40
+  print "@02@Attack Strength    : @0A@"; FormatNumber(PlayerRec.Strength)
+  Locate 10, 1
+  print "  @02@Armour       : @0A@"; PlayerRec.Armour
+  Locate 10, 40
+  print "@02@Defensive Strength : @0A@"; FormatNumber(PlayerRec.Defense)
+  Locate 11, 1
+  print "  @02@Charm        : @0A@"; FormatNumber(PlayerRec.Charm)
+  Locate 11, 40
+  print "@02@Gems               : @0A@"; FormatNumber(PlayerRec.Gems)
+  Locate 12, 1
+  print
+  if PlayerRec.HasHorse = True then
+    print "@02@  You are on @0F@horseback@02@."
+    print
+  end if
+  if HasFairy = True then
+    print "@02@  You have a @0D@fairy@02@ in your pocket."
+    print
+  end if
+  if PlayerRec.KnightSkill > 0 then
+    print "  @02@Death Knight Skills: @0A@"; PlayerRec.KnightSkill
+    KnightRow = Csrlin - 1
+  end if
+  if PlayerRec.KnightSkill <= 0 then
+    if PlayerRec.ClassNumber = 1 then
+      print "  @02@Death Knight Skills: @0A@NONE"
+      KnightRow = Csrlin - 1
+    end if
+  end if
+  if PlayerRec.MysticSkill > 0 then
+    print "  @02@The Mystical Skills: @0A@"; PlayerRec.MysticSkill
+    MysticRow = Csrlin - 1
+  end if
+  if PlayerRec.MysticSkill <= 0 then
+    if PlayerRec.ClassNumber = 2 then
+      print "  @02@The Mystical Skills: @0A@NONE"
+      MysticRow = Csrlin - 1
+    end if
+  end if
+  if PlayerRec.ThiefSkill > 0 then
+    print "  @02@The Thieving Skills: @0A@"; PlayerRec.ThiefSkill
+    ThiefRow = Csrlin - 1
+  end if
+  if PlayerRec.ThiefSkill <= 0 then
+    if PlayerRec.ClassNumber = 3 then
+      print "  @02@The Thieving Skills: @0A@NONE"
+      ThiefRow = Csrlin - 1
+    end if
+  end if
+  print
+  print "@0A@  You are currently interested in@0F@ "; ClassName; " @0A@skills."
+  BottomRow = Csrlin
+  if PlayerRec.KnightSkill > 0 then
+    Locate KnightRow, 40
+    print "@02@Uses Today: (@0A@"; PlayerRec.KnightUses; "@02@)"
+  end if
+  if PlayerRec.MysticSkill > 0 then
+    Locate MysticRow, 40
+    print "@02@Uses Today: (@0A@"; PlayerRec.MysticUses; "@02@)"
+  end if
+  if PlayerRec.ThiefSkill > 0 then
+    Locate ThiefRow, 40
+    print "@02@Uses Today: (@0A@"; PlayerRec.ThiefUses; "@02@)"
+  end if
+  if PlayerRec.KnightSkill <= 0 and PlayerRec.ClassNumber = 1 then
+    Locate KnightRow, 40
+    print "@02@Uses Today: (@0A@"; PlayerRec.KnightUses; "@02@)"
+  end if
+  if PlayerRec.MysticSkill <= 0 and PlayerRec.ClassNumber = 2 then
+    Locate MysticRow, 40
+    print "@02@Uses Today: (@0A@"; PlayerRec.MysticUses; "@02@)"
+  end if
+  if PlayerRec.ThiefSkill <= 0 and PlayerRec.ClassNumber = 3 then
+    Locate ThiefRow, 40
+    print "@02@Uses Today: (@0A@"; PlayerRec.ThiefUses; "@02@)"
+  end if
+  Locate BottomRow + 1, 1
+  MOREPROMPT
+  print
+end sub
+
+' Rolls a player attack damage value (50%-100% strength, with 1-in-20 critical hit).
+function GETATTACK(PlayerRec as PLAYERINFO) as integer
+  dim Damage as integer
+  dim CritRoll as integer
+  dim SpareBuf as string*8           ' (sic) unused local
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+RollPlayerAtk:
+  CritRoll = GETRANDOMNUMBER(20)
+  Damage = Int(Rnd(1.0) * PlayerRec.Strength / 2.0)
+  Damage = Damage + PlayerRec.Strength / 2.0
+  if Damage = 0 then
+    goto RollPlayerAtk
+  end if
+  if Damage < PlayerRec.Strength / 2.0 then
+    goto RollPlayerAtk
+  end if
+  if Damage > PlayerRec.Strength then
+    goto RollPlayerAtk
+  end if
+  GETATTACK = Damage
+  if CritRoll = 5 then
+    Damage = Damage + Int(Damage / 2.0)
+    GETATTACK = Damage
+  end if
+end function
+
+' Loads a specific monster (1..131) or random level-matched monster from ILENEMY.DAT.
+function ALOADMONSTER(PlayerRec as PLAYERINFO, MonsterRec as MONSTERINFO, MonsterNum as integer, DataPath as string) as boolean
+  dim MonsterIdx as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  ALOADMONSTER = False
+  if MonsterNum > 131 or MonsterNum < 1 then
+    MonsterNum = 0
+  end if
+RollMonster:
+  if MonsterNum = 0 then
+    select case PlayerRec.Level
+      case 1
+        dim EnemyFile as integer
+        MonsterIdx = Int(Rnd(1.0) * 11.0)
+        if MonsterIdx < 1 or MonsterIdx > 11 then
+          goto RollMonster
+        end if
+      case 2
+        MonsterIdx = Int(Rnd(12.0) * 22.0)
+        if MonsterIdx < 12 or MonsterIdx > 22 then
+          goto RollMonster
+        end if
+      case 3
+        MonsterIdx = Int(Rnd(23.0) * 33.0)
+        if MonsterIdx < 23 or MonsterIdx > 33 then
+          goto RollMonster
+        end if
+      case 4
+        MonsterIdx = Int(Rnd(34.0) * 44.0)
+        if MonsterIdx < 34 or MonsterIdx > 44 then
+          goto RollMonster
+        end if
+      case 5
+        MonsterIdx = Int(Rnd(45.0) * 55.0)
+        if MonsterIdx < 45 or MonsterIdx > 55 then
+          goto RollMonster
+        end if
+      case 6
+        MonsterIdx = Int(Rnd(56.0) * 66.0)
+        if MonsterIdx < 56 or MonsterIdx > 66 then
+          goto RollMonster
+        end if
+      case 7
+        MonsterIdx = Int(Rnd(67.0) * 77.0)
+        if MonsterIdx < 67 or MonsterIdx > 77 then
+          goto RollMonster
+        end if
+      case 8
+        MonsterIdx = Int(Rnd(78.0) * 88.0)
+        if MonsterIdx < 78 or MonsterIdx > 88 then
+          goto RollMonster
+        end if
+      case 9
+        MonsterIdx = Int(Rnd(89.0) * 99.0)
+        if MonsterIdx < 89 or MonsterIdx > 99 then
+          goto RollMonster
+        end if
+      case 10
+        MonsterIdx = Int(Rnd(100.) * 110.)
+        if MonsterIdx < 100 or MonsterIdx > 110 then
+          goto RollMonster
+        end if
+      case 11
+        MonsterIdx = Int(Rnd(111.0) * 121.0)
+        if MonsterIdx < 111 or MonsterIdx > 121 then
+          goto RollMonster
+        end if
+      case 12
+        MonsterIdx = Int(Rnd(122.0) * 131.0)
+        if MonsterIdx < 122 or MonsterIdx > 131 then
+          goto RollMonster
+        end if
+      case else
+        print "@04@*ERROR* Invalid Level Defined! Notify IceRage Technologies At Once!"
+        PlayerRec.Level = 1
+        Delay 1.0
+    end select
+  else
+    MonsterIdx = MonsterNum
+  end if
+  if MonsterIdx <= 0 then
+    goto RollMonster
+  end if
+  close
+  EnemyFile = open DataPath + "ILENEMY.Dat" for random len=236
+  get #EnemyFile, MonsterIdx, MonsterRec
+  close
+  ALOADMONSTER = True
+end function
+
+' Returns the highest active player record index stored in sentinel record 205.
+function AGETHIGHPLAYER(DataPath as string) as integer
+  dim HeaderRec as PLAYERINFO
+  dim PlayerFile as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  close
+  PlayerFile = open DataPath + "lorduser.dat" for random len=219
+  get #PlayerFile, 205, HeaderRec
+  close
+  AGETHIGHPLAYER = HeaderRec.TimesWon
+end function
+
+' Returns the visible display width of Text after stripping @-color macros.
+function VisibleLen(Text as string) as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  VisibleLen = Len(ExpandDisplayMacros(Text, 0))
+end function
+
+' Prints Text centered horizontally on the specified screen Row.
+sub CENTER(byval Row as integer, byval Text as string)
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  Locate Row, 41.0 - VisibleLen(Text) / 2.0
+  print Text;
+end sub
+
+' Displays the list of warriors currently active in the realm.
+sub ASHOWPEOPLEON(DataPath as string)
+  dim RecIdx as integer
+  dim UnusedStr as string
+  dim SpareInt1 as integer           ' (sic) unused local
+  dim PlayerName as string
+  dim NamePad as integer
+  dim SpareInt2 as integer           ' (sic) unused local
+  dim TimePad as integer
+  dim NameWidth as integer
+  dim HighRec as integer
+  dim PlayerFile as integer
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  UnusedStr = ""
+  HighRec = AGETHIGHPLAYER(DataPath)
+  close
+  print
+  CENTER Csrlin, "@0F@Warriors In The Realm Now"
+  print ""
+  LORDLINE "@02@"
+  close
+  RecIdx = 0
+  PlayerFile = open DataPath + "LordUser.Dat" for random len=219
+  do
+    Inc RecIdx
+    get #PlayerFile, RecIdx, TempPlayer
+    if TempPlayer.OnNow = False then
+      goto NextOnlinePlayer
+    end if
+    if TempPlayer.Sex <> 5 then
+      print Chr(13); "@0A@  "; TempPlayer.Name;
+    end if
+    if TempPlayer.Sex = 5 then
+      print "@0D@F @0A@"; TempPlayer.Name;
+    end if
+    PlayerName = TempPlayer.Name
+    NameWidth = VisibleLen(PlayerName)
+    NameWidth = NameWidth + 2
+    NamePad = 31 - NameWidth
+    print Spc(NamePad);
+    print "@02@Arrived At";
+    TimePad = 20
+    print Spc(TimePad);
+    if TempPlayer.LastOnTime = "Hell" then
+      print "@04@Hell"
+    else
+      print "@0F@"; TempPlayer.LastOnTime;
+      print "    @02@L@0A@"; TempPlayer.Level
+    end if
+  NextOnlinePlayer:
+  loop until RecIdx = HighRec
+  close
+end sub
+
+' Opens LORDUSER.DAT for random access and returns the file handle.
+function AOPENPLAYERFILE(byval DataPath as string) as integer
+  dim PlayerFile as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  PlayerFile = open DataPath + "LordUser.Dat" for random len=219
+  AOPENPLAYERFILE = PlayerFile
+end function
+
+' Rolls a monster attack damage value between 50% and 100% of its Strength.
+function AGETMONSTERATTACK(MonsterRec as MONSTERINFO, PlayerRec as PLAYERINFO) as integer
+  dim Damage as integer
+  dim UnusedCap as integer
+  dim SpareBuf as string*8           ' (sic) unused local
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  UnusedCap = 200
+RollMonsterAtk:
+  Damage = Int(Rnd(1.0) * MonsterRec.Strength / 2.0)
+  Damage = Damage + MonsterRec.Strength / 2.0
+  if Damage = 0 then
+    goto RollMonsterAtk
+  end if
+  if Damage < MonsterRec.Strength / 2.0 then
+    goto RollMonsterAtk
+  end if
+  if Damage > MonsterRec.Strength then
+    goto RollMonsterAtk
+  end if
+  AGETMONSTERATTACK = Damage
+end function
+
+' Returns a pseudo-random integer in 1..MaxVal perturbed by GetTickCount.
+function GETRANDOMNUMBER(byval MaxVal as integer) as integer
+  dim Roll as integer
+  dim TickDigit as integer
+  dim Attempts as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  if MaxVal < 1 then
+    GETRANDOMNUMBER = 1
+    exit function
+  end if
+  Attempts = 0
+  do
+    Inc Attempts
+    Roll = Rnd * (MaxVal * 10) mod MaxVal
+    if MaxVal > 10 then
+      TickDigit = Val(Left(Right(Str(GetTickCount), 4), 2))
+      Roll = Roll + TickDigit * 3
+    else
+      TickDigit = Val(Left(Right(Str(GetTickCount), 4), 1))
+      if Roll + TickDigit > MaxVal then
+        Roll = Roll - TickDigit
+      else
+        Roll = Roll + TickDigit
+      end if
+    end if
+    if Attempts = 6 then
+      Roll = Int(Rnd(1.0) * MaxVal) + 1
+    end if
+  loop until Roll < MaxVal and Roll > 0 or Attempts > 5
+  GETRANDOMNUMBER = Roll
+end function
+
+' =============================================================================
+' Input Sanitization, Chat Wall & Daily News Logging
+' =============================================================================
+
+' Neutralizes dangerous Wildcat! @-macros and ANSI clear codes in user input.
+function NOAT(Text as string) as string
+  dim MatchPos as integer
+  dim Cleaned as string
+  dim SpareInt as integer            ' (sic) unused local
+  dim WorkStr as string
+  dim MacroToken as string
+  dim MacroIdx as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  WorkStr = Text
+  MacroIdx = 0
+  do
+    Inc MacroIdx
+    select case MacroIdx
+      case 1
+        MacroToken = "@LOGOFF@"
+      case 2
+        MacroToken = "@USER.NAME@"
+      case 3
+        MacroToken = "@CLS@"
+      case 4
+        MacroToken = "@DATE@"
+      case 5
+        MacroToken = "@DAYOFWEEK@"
+      case 6
+        MacroToken = "@TIME@"
+      case 7
+        MacroToken = "@USER.ADDRESS1@"
+      case 8
+        MacroToken = "@USER.ADDRESS2@"
+      case 9
+        MacroToken = "@USER.ALIAS"
+      case 10
+        MacroToken = "@USER.BIRTHDATE@"
+      case 11
+        MacroToken = "@USER.CHATAVAILABLE@"
+      case 12
+        MacroToken = "@USER.CITY@"
+      case 13
+        MacroToken = "@USER.COMMENT1@"
+      case 14
+        MacroToken = "@USER.COMMENT2@"
+      case 15
+        MacroToken = "@USER.COMMENT3@"
+      case 16
+        MacroToken = "@USER.COMMENT4@"
+      case 17
+        MacroToken = "@USER.COMMENT5@"
+      case 18
+        MacroToken = "@USER.COMMENT6@"
+      case 19
+        MacroToken = "@USER.COMPANY@"
+      case 20
+        MacroToken = "@USER.COMPUTERTYPE@"
+      case 21
+        MacroToken = "@USER.CONFERENCE@"
+      case 22
+        MacroToken = "@USER.COUNTRY@"
+      case 23
+        MacroToken = "@USER.DATANUMBER@"
+      case 24
+        MacroToken = "@USER.DOWNLOADS@"
+      case 25
+        MacroToken = "@USER.EDITOR@"
+      case 26
+        MacroToken = "@USER.EXPIREDATE@"
+      case 27
+        MacroToken = "@USER.FAXNUMBER@"
+      case 28
+        MacroToken = "@USER.FILEDISPLAY@"
+      case 29
+        MacroToken = "@USER.FIRSTCALL@"
+      case 30
+        MacroToken = "@USER.FROM@"
+      case 31
+        MacroToken = "@USER.ID@"
+      case 32
+        MacroToken = "@USER.LASTCALL@"
+      case 33
+        MacroToken = "@USER.PHONENUMBER@"
+      case 34
+        MacroToken = "@USER.PROTOCOL"
+      case 35
+        MacroToken = "@USER.SECURITY@"
+      case 36
+        MacroToken = "@USER.SEX@"
+      case 37
+        MacroToken = "@USER.STATE@"
+      case 38
+        MacroToken = "@USER.SUBSCRIPTIONBALANCE@"
+      case 39
+        MacroToken = "@USER.TIMELEFTTODAY@"
+      case 40
+        MacroToken = "@USER.TIMESON@"
+      case 41
+        MacroToken = "@USER.TITLE"
+      case 42
+        MacroToken = "@USER.ZIP"
+      case 43
+        MacroToken = "@USER.UPLOADS"
+      case 44
+        MacroToken = "@BELL@"
+      case 45
+        MacroToken = "@CONFOP@"
+      case 46
+        MacroToken = "@NODE@"
+      case 47
+        MacroToken = "@PREVON@"
+      case 48
+        MacroToken = "@OTHERUSER.NAME@"
+      case 49
+        MacroToken = "@SYSTEM.SYSOPNAME@"
+      case 50
+        MacroToken = "@SYSTEM.BBSNAME@"
+      case 51
+        MacroToken = "@TOTALCALLS@"
+      case 52
+        MacroToken = "@TOTALUSERS@"
+      case 53
+        MacroToken = "@TOTALFILES@"
+      case 54
+        MacroToken = "@TOTALMESSAGES@"
+      case 55
+        MacroToken = "@ENTER@"
+      case 56
+        MacroToken = "@STOP@"
+      case 57
+        MacroToken = "@PAUSE@"
+      case 58
+        MacroToken = "@NOPAUSE@"
+    end select
+    do
+      MatchPos = Instr(WorkStr, MacroToken)
+      if MatchPos <> 0 then
+        Cleaned = Left(WorkStr, MatchPos - 1)
+        Cleaned = Cleaned + Lcase(MacroToken) + Mid(WorkStr, MatchPos + Len(MacroToken), Len(WorkStr))
+        WorkStr = Cleaned
+      end if
+    loop until MatchPos = 0
+  loop until MacroIdx >= 58
+  do
+    MatchPos = Instr(WorkStr, "[H[2J")
+    if MatchPos <> 0 then
+      Cleaned = Left(WorkStr, MatchPos - 1)
+      Cleaned = Cleaned + Mid(WorkStr, MatchPos + Len(MacroToken), Len(WorkStr))
+      WorkStr = Cleaned
+    end if
+  loop until MatchPos = 0
+  NOAT = WorkStr
+end function
+
+' Displays a scrolling 20-line graffiti/chat wall and optionally appends a post.
+sub ACHATWALL(DataPath as string, PlayerRec as PLAYERINFO, WallFile as string, WallInfo as TWALLINFO)
+  dim CurFile as string
+  dim WallColors(3) as string
+  dim FileHandle as integer
+  dim LineBuf as string
+  dim WallLines(50) as string
+  dim LineIdx as integer
+  dim NewPost as string
+  dim DisplayBuf as string
+  dim Choice as string
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  Cls
+  CurFile = WallInfo.DefaultFile
+  WallColors(1) = WallInfo.Colors(1)
+  WallColors(2) = WallInfo.Colors(2)
+  WallColors(3) = WallInfo.Colors(3)
+  if Exists(DataPath + WallFile) = 0 then
+    if Exists(DataPath + CurFile) then
+      Copyfile(DataPath + CurFile, DataPath + WallFile)
+    else
+      print "@84@  ** @0F@Missing Default Wall File@84@ **"
+      exit sub
+    end if
+  end if
+  CurFile = WallFile
+  print "  @0F@"; WallInfo.Title
+  print WallInfo.Divider
+  FileHandle = open DataPath + CurFile for input
+  DisplayBuf = ""
+  LineIdx = 0
+  do
+    input #FileHandle, LineBuf
+    LineIdx = LineIdx + 1
+    WallLines(LineIdx) = LineBuf
+    DisplayBuf = DisplayBuf + LineBuf + Chr(10)
+  loop until Eof(FileHandle)
+  close
+  print DisplayBuf
+  CurFile = WallInfo.ActionPrompt
+  print CurFile; " ";
+  Choice = Ucase(GETKEY)
+  print Choice
+  select case Choice
+    case "A"
+      dim InputPrompt as string
+      print
+      print "  @0A@"; WallInfo.EntryPrompt
+      print "                                                                         Max"
+      print "                                                                           ^"
+      InputPrompt = WallColors(3) + ">@0F@"
+      NewPost = INKEYMASK(InputPrompt, 76, False, True)
+      if NewPost = "" then
+        print
+        print "  "; WallColors(3); WallInfo.CancelMsg
+        print
+        exit sub
+      end if
+      FileHandle = 0
+      close
+      FileHandle = open DataPath + WallFile for input
+      do
+        input #FileHandle, LineBuf
+        LineIdx = LineIdx + 1
+        WallLines(LineIdx) = LineBuf
+      loop until Eof(FileHandle)
+      close #FileHandle
+      LineIdx = 2
+      WallLines(19) = "  " + WallColors(1) + PlayerRec.Name + WallColors(2) + ":"
+      WallLines(20) = "  " + WallColors(3) + NewPost
+      FileHandle = 0
+      close
+      open DataPath + WallFile for output as #1
+      do
+        LineIdx = LineIdx + 1
+        print #1, WallLines(LineIdx)
+      loop until LineIdx = 20
+      close
+      print
+      exit sub
+  end select
+end sub
+
+' Prompts for sanitized line input, optionally echoing stars or converting LORD codes.
+function INKEYMASK(Prompt as string, byval MaxLen as integer, byval EchoStars as boolean, byval ConvertLord as boolean) as string
+  dim RawInput as string
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  print Prompt;
+  SETSUPPRESSBRACKETS
+  if EchoStars = True then
+    SETECHOSTARS
+  end if
+  RawInput = INPUTSTRING(MaxLen, True, True)
+  RawInput = NOAT(RawInput)
+  RawInput = ExpandDisplayMacros(RawInput, 0)
+  if ConvertLord = True then
+    INKEYMASK = LORDTOAT(RawInput)
+  else
+    INKEYMASK = RawInput
+  end if
+end function
+
+' Appends an entry to the daily news file LOGNOW.TXT with a separator bar.
+sub AWRITELOG(Entry as string, DataPath as string)
+  dim LogFile as integer
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  if Left(Entry, 2) = "  " then
+    Entry = Right(Entry, Len(Entry) - 2)
+  end if
+  if Exists(DataPath + "LOGNOW.TXT") = 0 then
+    exit sub
+  end if
+  LogFile = open DataPath + "LOGNOW.TXT" for append
+  if LogFile > 0 then
+    print #LogFile, "  @0F@"; Entry
+    print #LogFile, "                                @02@-@0A@=@02@-@0A@=@02@-@0A@=@02@-"
+  end if
+  close
+end sub
+
+' =============================================================================
+' Utility, Security, Date & File Helpers
+' =============================================================================
+
+' Emits an ANSI cursor-positioning escape sequence.
+sub GOTOXY(byval Row as byte, byval Col as byte)
+  print Chr(27) + "["; Row; ";"; Col; "H";
+end sub
+
+' Returns MaleText for male players (Sex = 0), otherwise FemaleText.
+function ASEXVARS(PlayerRec as PLAYERINFO, MaleText as string, FemaleText as string) as string
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  if PlayerRec.Sex = 0 then
+    ASEXVARS = MaleText
+  else
+    ASEXVARS = FemaleText
+  end if
+end function
+
+' Estimates the number of 4-character @XX@ color codes embedded in Text.
+function GETCOLORCODECOUNT(byval Text as string) as integer
+  dim RawLen as integer
+  dim PlainLen as integer
+  dim DiffLen as integer
+  dim UnusedStr as string
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  RawLen = Len(Text)
+  PlainLen = Len(ExpandDisplayMacros(Text, 0))
+  DiffLen = RawLen - PlainLen
+  if DiffLen > 3 then
+    DiffLen = DiffLen / 4.0
+  end if
+  GETCOLORCODECOUNT = DiffLen
+end function
+
+' Prints Text one character at a time with DelayMs milliseconds between characters.
+sub PRINTS(byval Text as string, byval DelayMs as integer)
+  dim CharIdx as integer
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  CharIdx = 0
+  if Text = "" then
+    exit sub
+  end if
+  for CharIdx = 1 to Len(Text)
+    print Right(Left(Text, CharIdx), 1);
+    Sleep DelayMs
+  next
+  print
+end sub
+
+' Title-cases words in Text (first letter of each word uppercase, rest lowercase).
+function UPPERLOWER(byval Text as string) as string
+  dim Src as string
+  dim OutStr as string
+  dim Idx as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  if Len(Text) < 2 then
+    UPPERLOWER = Ucase(Text)
+    exit function
+  end if
+  Src = Text
+  OutStr = Ucase(Left(Src, 1))
+  Idx = 1
+  do
+    Inc Idx
+    OutStr = OutStr + Lcase(Right(Left(Src, Idx), 1))
+    if Right(Left(Src, Idx), 1) = Chr(32) or Right(Left(Src, Idx), 1) = " " then
+      Inc Idx
+      OutStr = OutStr + Ucase(Right(Left(Src, Idx), 1))
+    end if
+  loop until Idx = Len(Src)
+  UPPERLOWER = OutStr
+end function
+
+' Returns True if the current caller holds Wildcat! Master Sysop privileges.
+function MASTERSYSOP as boolean
+  dim IsMaster as boolean
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  IsMaster = False
+  if GetObjectFlags(16777227) <> 0 then
+    IsMaster = True
+  end if
+  MASTERSYSOP = IsMaster
+end function
+
+' Returns True if SecName matches a configured Wildcat! security profile.
+function SECURITYLEVELISVALID(byval SecName as string) as boolean
+  dim SecProfile as TSecurityprofile
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  if GetSecurityProfileByName(SecName, SecProfile) then
+    SECURITYLEVELISVALID = True
+  else
+    SECURITYLEVELISVALID = False
+  end if
+end function
+
+' Counts whole days from DateB up to DateA.
+function DIFFERENCEINDAYS(DateA as datetime, DateB as datetime) as integer
+  dim Days as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  Days = 0
+  do while CompareDateTime(DateA, DateB) >= 1
+    IncDateTime DateB, 1, 0
+    Inc Days
+  loop
+  DIFFERENCEINDAYS = Days
+end function
+
+' Displays a text file to the caller with optional per-page <MORE> pauses.
+sub SHOWFILE(byval FilePath as string, byval UseMore as boolean)
+  dim FileHandle as integer
+  dim LineBuf as string
+  dim Retries as byte
+  dim LineCount as integer
+  if RegCheck <> RegMagic then
+    exit sub
+  end if
+  if not Exists(FilePath) then
+    exit sub
+  end if
+RetryShowFile:
+  FileHandle = open FilePath for input
+  do
+    Inc LineCount
+    input #FileHandle, LineBuf
+    print LineBuf
+    if LineCount = User.LinesPerPage then
+      LineCount = 0
+      if UseMore then
+        MOREPROMPT
+      end if
+    end if
+  loop until Eof(FileHandle)
+  close
+catch 0
+  if Retries > 5 then
+    exit sub
+  end if
+  Inc Retries
+  goto RetryShowFile
+end sub
+
+' Returns the current day of the week (e.g., "Monday").
+function DAYOFWEEK as string
+  dim NowDt as datetime
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  GetCurrentDateTime NowDt
+  DAYOFWEEK = DateString(NowDt, "dddd")
+end function
+
+' Returns the byte size of FileName inside LordPath (0 if not found).
+function ITGETFILESIZE(byval FileName as string) as integer
+  dim FindData as TFindfiledata
+  dim FileSize as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  if FindFirst(LordPath + FileName, FindData) then
+    FileSize = FindData.FileSize
+  end if
+  ITGETFILESIZE = FileSize
+end function
+
+' Loads the current IGM's configuration record from LORDIGM.DAT.
+function ALOADIGMINFO(IgmRec as TIGMINFO, DataPath as string) as boolean
+  dim IgmFile as integer
+  if RegCheck <> RegMagic then
+    exit function
+  end if
+  close
+  IgmFile = open DataPath + "LordIGM.dat" for random len=438
+  if IgmFile < 1 then
+    ALOADIGMINFO = False
+  else
+    get #IgmFile, IgmRecNum, IgmRec
+    close
+    ALOADIGMINFO = True
+  end if
+end function
+
+' Checks LORDUSER.DAT to see whether PlayerRec is currently online.
+function IsPlayerOnline(PlayerRec as PLAYERINFO) as boolean
+  dim CheckRec as PLAYERINFO
+  dim PlayerFile as integer
+  close
+  PlayerFile = OpenPlayerFile
+  if PlayerFile < 1 then
+    IsPlayerOnline = False
+  else
+    get #PlayerFile, PlayerRec.RecordNumber, CheckRec
+    close
+    if CheckRec.OnNow then
+      IsPlayerOnline = True
+    else
+      IsPlayerOnline = False
+    end if
+  end if
+end function
+
+' =============================================================================
+' Level-Scaled Treasure Helpers
+' =============================================================================
+
+' Returns a level-appropriate gold reward sampled from a random monster.
+function AFINDGOLD(PlayerRec as PLAYERINFO, DataPath as string) as integer
+  dim GoldAmt as integer
+  ALOADMONSTER(PlayerRec, CurMonster, 0, DataPath)
+  GoldAmt = CurMonster.Gold
+  AFINDGOLD = GoldAmt
+end function
+
+' Returns a level-appropriate experience reward sampled from a random monster.
+function AFINDEXP(PlayerRec as PLAYERINFO, DataPath as string) as integer
+  dim ExpAmt as integer
+  ALOADMONSTER(PlayerRec, CurMonster, 0, DataPath)
+  ExpAmt = CurMonster.Experience
+  AFINDEXP = ExpAmt
+end function
+
+' Returns a level-scaled random gem reward.
+function AFINDGEM(PlayerRec as PLAYERINFO) as integer
+  dim GemAmt as integer
+  GemAmt = PlayerRec.Level * 2
+  GemAmt = GemAmt + Int(Rnd(1.0) * GemAmt) + 1
+  AFINDGEM = GemAmt
+end function

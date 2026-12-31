@@ -1,0 +1,4094 @@
+' =============================================================================
+' LORDCHAT.WCC - Wildcat! Tournament LORD 2.90c Tavern Chat & Online Duels
+' =============================================================================
+' Real-time multi-node tavern chat ("Jabbering With The Locals"), whispers,
+' directed messages, emotes, item trading (gems/horses/fairies), and live
+' player-vs-player online duels over Wildcat! 5 channels.
+' =============================================================================
+#include "cmdline.wch"
+#include "timeutil.wch"
+#include "pager.wch"
+
+' -----------------------------------------------------------------------------
+' Record Definitions
+' -----------------------------------------------------------------------------
+
+type TChatMember
+  Sender as string*150
+  ConnId as integer
+  PlayerRec as integer
+  Activity as integer
+  StatusTag as integer
+  StatusText as string*40
+end type
+type PLAYERINFO
+  Name as string*40
+  UserId as integer
+  RealName as string*50
+  HitPoints as short
+  MaxHitPoints as short
+  WeaponNumber as boolean
+  ArmourNumber as boolean
+  Weapon as string*20
+  Armour as string*20
+  SeenMaster as boolean
+  ForestFights as byte
+  PlayerFights as byte
+  GoldInHand as integer
+  GoldInBank as integer
+  Defense as short
+  Strength as short
+  Charm as short
+  SeenDragon as boolean
+  SeenViolet as boolean
+  Pad1 as string*1
+  Level as byte
+  IsDead as boolean
+  AtInn as boolean
+  Gems as short
+  Experience as integer
+  Sex as byte
+  HeardBard as boolean
+  LastReincarnation as word
+  TimesLaid as word
+  OnNow as boolean
+  LastOnDate as string*12
+  Pad2 as string*2
+  LastOnTime as string*7
+  ClassNumber as byte
+  HasHorse as boolean
+  MarriedTo as byte
+  Kids as word
+  TimesWon as byte
+  KnightSkill as byte
+  MysticSkill as byte
+  ThiefSkill as byte
+  KnightUses as byte
+  MysticUses as byte
+  ThiefUses as byte
+  PlayerKills as short
+  Pad3 as string*1
+  HighSpirits as boolean
+  DoneSpecial as boolean
+  Flirted as boolean
+  RecordStatus as short
+  RecordNumber as byte
+  HasFairy as boolean
+end type
+type TNodeBroadcast
+  Sender as string*75
+  Message as string*100
+  MsgType as integer
+  ConnId as integer
+  Pad1 as string*2
+end type
+type TSysPageOut
+  Sender as string*28
+  Lines(1 to 3) as string*80
+  Pad1 as string*1
+end type
+type TPageBroadcastPkt
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  PlayerRec as integer
+  Pad1 as string*105
+end type
+type TWhisperPkt
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  PlayerRec as integer
+  Pad1 as string*4
+  ExtraVal as integer
+  Pad2 as string*97
+end type
+type TDuelEventPkt
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  PlayerRec as integer
+  Pad1 as string*4
+  ExtraVal as integer
+  Pad2 as string*97
+end type
+type TDuelSpellPkt
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  PlayerRec as integer
+  Pad1 as string*4
+  ExtraVal as integer
+  Pad2 as string*97
+end type
+type TDirectedPkt
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  PlayerRec as integer
+  Pad1 as string*4
+  ExtraVal as integer
+  TargetName as string*100
+end type
+type TChatBroadcastPkt
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  PlayerRec as integer
+  Pad1 as string*4
+  ExtraVal as integer
+  Pad2 as string*97
+end type
+type TSysPageIn
+  Sender as string*28
+  Lines(1 to 3) as string*80
+end type
+type TNodePageIn
+  Sender as string*75
+  Message as string*100
+  MsgType as integer
+  ConnId as integer
+end type
+type TDuelEventIn
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  Pad1 as string*8
+  ExtraVal as integer
+end type
+type TGlobalPageIn
+  Sender as string*75
+  Message as string*100
+  Pad1 as string*4
+  ConnId as integer
+end type
+type TChatPacketIn
+  Sender as string*120
+  Text as string*200
+  MsgType as integer
+  ConnId as integer
+  PlayerRec as integer
+  Pad1 as string*4
+  ExtraVal as integer
+  TargetName as string*100
+end type
+type MAILINFO
+  Header as string*100
+  Body as string*700
+  Sender as string*20
+  SenderRec as boolean
+  MailType as boolean
+  InUse as boolean
+  Pad1 as string*255
+  Pad2 as string*255
+  Pad3 as string*190
+end type
+type TLordFilterCfg
+  Pad1 as string*255
+  Pad2 as string*255
+  Pad3 as string*255
+  Pad4 as string*255
+  Pad5 as string*255
+  Pad6 as string*115
+  BadWords(30) as string*50
+  GoodWords(30) as string*50
+  Pad7 as string*142
+end type
+
+' -----------------------------------------------------------------------------
+' Module Globals
+' -----------------------------------------------------------------------------
+
+dim DuelTargetConnId as integer
+dim ActiveDuelConnId as integer
+dim PlayerCritHit as boolean
+dim PlayerShieldUp as boolean
+dim OpponentShieldUp as boolean
+dim IncomingDamage as integer
+dim IsMyDuelTurn as boolean
+dim OpponentCritHit as boolean
+dim DuelBroadcastMsg as string
+dim UnusedDuelStr as string
+dim DuelActive as boolean
+dim PendingChallenges(50) as integer
+dim LordPageChan as integer
+dim SysPageChan as integer
+dim Player as PLAYERINFO
+dim CurMail as MAILINFO
+dim OtherPlayer as PLAYERINFO
+dim LordPath as string
+dim LordCfg as TLordFilterCfg
+dim LastPrompt as string
+dim TempStr as string
+dim LastKey as string
+dim ClassName as string
+dim PlayerRecNum as integer
+dim UnusedNameStr as string
+dim SpouseName as string
+dim ReservedBuf as string*236
+dim HasFairyFlag as boolean
+dim PageChanName as string
+dim IsRegistered as boolean
+dim MailFilePath as string
+dim NodePageChan as integer
+dim ChatChanName as string
+dim DrainMsg as TChannelmessage
+dim ChatChan as integer
+dim ChanMsg as TChannelmessage
+dim GenderTag as integer
+
+' -----------------------------------------------------------------------------
+' Routine Declarations
+' -----------------------------------------------------------------------------
+
+declare function CheckIgmReturn as boolean
+declare function PlayerRecordCount as integer
+declare function FindColorCode(Text as string, byval CodeChar as string) as integer
+declare function CountStatus320 as integer
+declare sub MorePrompt
+declare sub MorePrompt2
+declare function DIFFERENCEINDAYS(DateA as datetime, DateB as datetime) as integer
+declare function IsUserFileBusy(byval FilePath as string) as boolean
+declare function IsConfigFileBusy(byval FilePath as string) as boolean
+declare function IsTextFileBusy(byval FilePath as string) as boolean
+declare function INKEYMASK(byval Prompt as string, byval MaxLen as integer, byval EchoStars as boolean, byval ConvertLord as boolean) as string
+declare function DisplayLength(Text as string) as integer
+declare sub CENTER(byval Row as integer, byval Text as string)
+declare sub ClearOtherPlayer
+declare sub SavePlayer
+declare sub SaveOtherPlayer
+declare function GetKeyMain as string
+declare sub OpenUserFile
+declare sub SendMailRecord(byval TargetRec as integer, byval MailType as integer, byval BodyText as string)
+declare function LORDTOAT(Text as string) as string
+declare sub SendNodeMessage(byval MsgType as integer, byval Message as string)
+declare function ATTOLORD(byval Text as string) as string
+declare function NOAT(Text as string) as string
+declare function ExpandColors(byval Text as string) as string
+declare sub ToggleFlag(byval FlagVal as boolean)
+declare sub LogChildHappening
+declare sub AWRITELOG(Entry as string)
+declare sub WriteErrorLog(byval ErrMsg as string)
+declare sub RuleLine1
+declare sub RuleLine2
+declare sub RuleLine3
+declare sub RuleLine4
+declare sub RuleLine5
+declare function LanguageFilter(Text as string) as string
+declare sub AVIEWSTATS
+declare sub ASHOWPEOPLEON
+declare sub YellPage
+declare function IsSysop as boolean
+declare function FirstWords(byval WordCount as integer, byval Text as string) as string
+declare sub PageUserByName(byval TargetName as string)
+declare sub GlobalCommandHelp
+declare function REPLACE(byval Source as string, byval FindStr as string, byval ReplaceStr as string) as string
+declare function UPPERLOWER(Text as string) as string
+declare function PagerPrompt(PageCtrl as TPagecontrol, byval AllowAbort as boolean) as integer
+declare sub ShowWhoOnline
+declare function IsMailFileBusy as boolean
+declare sub OpenMailFile
+declare sub DailyHappenings
+declare sub ConversationAtBar
+declare sub BroadcastPageEvent(byval MsgType as integer, byval Message as string)
+declare function GETATTACK as integer
+declare function GetOpponentAttack as integer
+declare sub SendWhisper(byval DestConnId as integer, byval Message as string)
+declare sub SendDuelEvent(byval DestConnId as integer, byval Message as string, byval EventCode as integer)
+declare sub SendDuelSpellEvent(byval DestConnId as integer, byval BroadcastText as string, byval EventCode as integer, LocalText as string, DamageVal as integer)
+declare sub SendDirectedMsg(byval DestConnId as integer, byval Message as string, TargetName as string)
+declare sub HandleChatEmote(InputLine as string)
+declare sub ProcessChatCommand(byval InputLine as string)
+declare sub DirectMessageToPlayer(byval CmdArgs as string)
+declare sub ChallengeOrAcceptDuel(byval TargetArgs as string)
+declare sub GiveGemToPlayer(byval TargetArgs as string)
+declare sub GiveHorseToPlayer(byval TargetArgs as string)
+declare sub ToggleIncomingChallenge(byval ChallengerName as string)
+declare function FindPlayerInBar(byval SearchName as string, byval ExactOnly as boolean) as short
+declare sub ShowExtraInformation
+declare sub ShowWhoIsInBar
+declare sub SetChatActivity(byval ConnId as integer, byval PlayerName as string, byval Activity as integer, RecNum as integer, StatusTag as integer)
+declare sub RemoveChatMember(byval RosterIdx as integer)
+declare function FindChatMemberById(byval ConnId as integer) as short
+declare sub ShowChatHelp
+declare sub ShowColorHelp
+declare sub SendChatPacket(byval MsgType as integer, byval Message as string)
+declare function RandomBarAction as string
+declare sub WhisperToPlayer(byval CmdArgs as string)
+declare sub HangupDetected
+declare function ChannelEvent(Msg as TChannelmessage) as integer
+declare function GetKeyBattle as string
+declare sub SendGenericAction(ActionText as string)
+declare function CastBattleSpell(byval SpellNum as integer) as integer
+declare sub OnlineDuel(byval OpponentName as string, byval TurnRole as integer)
+declare sub ShowPageResult(PageText as string)
+
+
+' =============================================================================
+' Main Tavern Chat Loop
+' =============================================================================
+
+ActiveDuelConnId = 0
+PlayerCritHit = False
+PlayerShieldUp = False
+OpponentShieldUp = False
+IncomingDamage = 0
+IsMyDuelTurn = False
+OpponentCritHit = False
+UnusedDuelStr = ""
+DuelActive = False
+LordPageChan = 0
+SysPageChan = OpenChannel("System.Page")
+MailFilePath = LordPath + "MAIL" + Str(Player.RecordNumber) + ".Dat"
+PageChanName = "LordSystem.Page.0"
+if Exists(LordPath + "WtLord.Id") then
+  close
+  open LordPath + "WtLord.Id" for input as #1
+  input #1, TempStr
+  close
+  PageChanName = "LordSystem.Page." + TempStr
+end if
+NodePageChan = OpenChannel(PageChanName)
+CheckIgmReturn
+ChatChanName = "Lord.MainChat"
+PageChanName = "LordSystem.Page"
+if Exists(LordPath + "WtLord.Id") then
+  close
+  open LordPath + "WtLord.Id" for input as #1
+  input #1, TempStr
+  close
+  PageChanName = "LordSystem.Page" + TempStr
+  ChatChanName = "Lord.MainChat" + TempStr
+end if
+LordPageChan = OpenChannel(PageChanName)
+do while ReadChannel(0, DrainMsg)
+loop
+ChatChan = OpenChannel(ChatChanName)
+dim ChatRoster() as TChatMember
+dim HangupHandled as boolean
+dim NameColor as string
+dim ExitChat as boolean
+dim LeaveMsg as string
+dim UnusedChatStr as string
+dim LastChanEvent as integer
+dim ArrivalMsg as string
+dim UnusedChatFlag as boolean
+dim KeyCode as integer
+dim ChatInput as string
+dim InputChunk as string
+HangupHandled = False
+ExitChat = False
+if Player.Sex = 0 then
+  GenderTag = 1
+else
+  GenderTag = 2
+end if
+if Player.IsDead = True then
+  GenderTag = 0
+end if
+close
+OpenUserFile
+get #3, PlayerRecNum, Player
+close
+SendChatPacket 5, "Were here.."
+if ReadChannel(0, ChanMsg) then
+  ChannelEvent(ChanMsg)
+end if
+Cls
+print
+print
+print " " + "@04@°±²Û@02@" + " @0A@Jabbering With The Locals " + "@04@Û²±°@02@"
+print
+ArrivalMsg = RandomBarAction
+print ArrivalMsg
+SendChatPacket 2, ArrivalMsg
+if ReadChannel(0, ChanMsg) then
+  LastChanEvent = ChannelEvent(ChanMsg)
+end if
+print
+UnusedChatFlag = False
+do while not ExitChat
+  KeyCode = ReadKey(100)
+  if KeyCode >= 32 or KeyCode = 13 then
+    UngetKey KeyCode
+    ChatInput = ""
+    do
+      SETSUPPRESSINITIALSPACE
+      if 255 - Len(ChatInput) < 79 then
+        SETSUPPRESSBRACKETS
+        InputChunk = INPUTSTRING(255 - Len(ChatInput), True, True)
+      else
+        SETAUTOWRAPMODE
+        InputChunk = INPUTSTRING(0, True, True)
+      end if
+      ChatInput = ChatInput + InputChunk
+      if GETAUTOWRAPPED = False then
+        exit do
+      end if
+    loop
+    ChatInput = NOAT(ChatInput)
+    ChatInput = LORDTOAT(ChatInput)
+    ProcessChatCommand ChatInput
+  end if
+  if ReadChannel(0, ChanMsg) then
+    LastChanEvent = ChannelEvent(ChanMsg)
+  end if
+loop
+LeaveMsg = "@05@<@0A@" + Player.Name + " @02@decides the party is over and leaves@05@>"
+SendChatPacket 2, LeaveMsg
+SendChatPacket 3, "*IM OUTTA HERE*"
+CloseChannel(LordPageChan)
+CloseChannel(ChatChan)
+SavePlayer
+end
+catch ERR_NOCARRIER
+  Player.LastOnTime = "**"
+  if HangupHandled = True then
+    end
+  end if
+  if HangupHandled = False then
+    HangupHandled = True
+    LeaveMsg = "@05@<@0A@" + Player.Name + "@02@ is wasted!@05@> @08@(@8C@Dropped Carrier@08@)@02@"
+    SendChatPacket 2, LeaveMsg
+    SendChatPacket 3, "*IM OUTTA HERE*"
+    Player.LastOnTime = "**"
+    Player.OnNow = False
+    HangupDetected
+    SavePlayer
+    if ActiveDuelConnId <> 0 then
+      SendDuelEvent ActiveDuelConnId, "Wasted", 180
+      ActiveDuelConnId = 0
+    end if
+    CloseChannel(LordPageChan)
+    CloseChannel(ChatChan)
+    end
+  end if
+
+
+' =============================================================================
+' Shared Player, Mail, Color & Paging Utilities
+' =============================================================================
+
+' Reads the LORDIGM.<node> handoff file when entering tavern chat.
+function CheckIgmReturn as boolean
+  LordPath = ParamStr(1)
+  close
+  if Exists(LordPath + "LORDIGM." + Str(GetNode)) then
+    close
+    open LordPath + "LordIgm." + Str(GetNode) for input as #7
+    input #7, PlayerRecNum
+    input #7, HasFairyFlag
+    input #7, IsRegistered
+    close
+    Kill LordPath + "LordIgm." + Str(GetNode)
+    CheckIgmReturn = True
+  else
+    CheckIgmReturn = False
+  end if
+end function
+
+' Returns the number of player slots stored in LORDUSER.DAT.
+function PlayerRecordCount as integer
+  dim rec56 as PLAYERINFO
+  close
+  OpenUserFile
+  get #3, 205, rec56
+  close
+  PlayerRecordCount = rec56.TimesWon
+end function
+
+' Finds the position of a backtick LORD color code in Text.
+function FindColorCode(Text as string, byval CodeChar as string) as integer
+  dim spare4 as integer
+  dim n3 as integer
+  dim s4 as string
+  dim n5 as integer
+  n3 = 0
+ScanNextTick:
+  do until n3 > Len(Text)
+    if n3 > Len(Text) then
+      goto NoTickMatch
+    end if
+    Inc n3
+    s4 = Right(Left(Text, n3), 1)
+    if s4 = "`" then
+      goto CheckTickMatch
+    end if
+  loop
+  n3 = 0
+CheckTickMatch:
+  if n3 = 0 then
+  NoTickMatch:
+    FindColorCode = 0
+    n5 = 0
+    exit function
+  end if
+  if Left(Right(Text, Len(Text) - n3), 1) <> CodeChar then
+    goto ScanNextTick
+  end if
+  if Left(Right(Text, Len(Text) - n3), 1) = "`" then
+    goto ScanNextTick
+  end if
+  if Left(Right(Text, Len(Text) - n3), 1) = CodeChar then
+    FindColorCode = n3
+    n5 = n3
+  else
+    FindColorCode = 0
+    n5 = 0
+    goto ScanNextTick
+  end if
+end function
+
+' Counts active player records marked with status 320.
+function CountStatus320 as integer
+  dim rec56 as PLAYERINFO
+  dim n57 as integer
+  dim n58 as integer
+  dim n59 as integer
+  n58 = PlayerRecordCount
+  close
+  OpenUserFile
+  do
+    Inc n57
+    get #3, n57, rec56
+    if rec56.RecordStatus = 320 then
+      Inc n59
+    end if
+  loop until n57 >= n58
+  CountStatus320 = n59
+end function
+
+' Displays a <MORE> pause prompt and waits for a key.
+sub MorePrompt
+  dim n1 as integer
+  dim s2 as string
+  n1 = GetColor
+  select case n1
+    case 1, 2, 3, 4, 5, 6, 7, 8, 9
+      s2 = "@0" + Str(n1) + "@"
+    case 10
+      s2 = "@0A@"
+    case 11
+      s2 = "@0B@"
+    case 12
+      s2 = "@0C@"
+    case 13
+      s2 = "@0D@"
+    case 14
+      s2 = "@0E@"
+    case 15
+      s2 = "@0F@"
+  end select
+  print "  @0A@<@02@MORE@0A@>"; s2;
+  LastPrompt = "@0A@<@02@MORE@0A@>" + s2
+  TempStr = GetKeyMain
+  print "        "
+end sub
+
+' Displays a <MORE> pause prompt with alternate cleanup.
+sub MorePrompt2
+  dim n1 as integer
+  dim s2 as string
+  n1 = GetColor
+  select case n1
+    case 1, 2, 3, 4, 5, 6, 7, 8, 9
+      s2 = "@0" + Str(n1) + "@"
+    case 10
+      s2 = "@0A@"
+    case 11
+      s2 = "@0B@"
+    case 12
+      s2 = "@0C@"
+    case 13
+      s2 = "@0D@"
+    case 14
+      s2 = "@0E@"
+    case 15
+      s2 = "@0F@"
+  end select
+  print "@0A@<@02@MORE@0A@>"; s2;
+  LastPrompt = "@0A@<@02@MORE@0A@>" + s2
+  TempStr = GetKeyMain
+  Locate Csrlin, 1
+  print "       ";
+  Locate Csrlin, 1
+end sub
+
+' Counts whole days elapsed from DateB to DateA.
+function DIFFERENCEINDAYS(DateA as datetime, DateB as datetime) as integer
+  dim n2 as integer
+  n2 = 0
+  do while CompareDateTime(DateA, DateB) >= 1
+    IncDateTime DateB, 1, 0
+    Inc n2
+  loop
+  DIFFERENCEINDAYS = n2
+end function
+
+' Checks whether LORDUSER.DAT is currently locked by another node.
+function IsUserFileBusy(byval FilePath as string) as boolean
+  IsUserFileBusy = False
+  open FilePath for random as #9 len=219
+  close #9
+  exit function
+catch ERR_FILEOPEN
+  IsUserFileBusy = True
+  close #9
+end function
+
+' Checks whether the configuration file is locked by another node.
+function IsConfigFileBusy(byval FilePath as string) as boolean
+  close
+  IsConfigFileBusy = False
+  open FilePath for random as #8 len=4631
+  exit function
+catch ERR_FILEOPEN
+  IsConfigFileBusy = True
+  close
+end function
+
+' Checks whether a text data file is locked by another node.
+function IsTextFileBusy(byval FilePath as string) as boolean
+  close
+  IsTextFileBusy = False
+  if Exists(FilePath) = 0 then
+    goto TextBusyDone
+  end if
+  open FilePath for input as #7
+  goto TextBusyDone
+catch ERR_FILEOPEN
+  IsTextFileBusy = True
+TextBusyDone:
+  close
+end function
+
+' Prompts for sanitized line input with optional star echo and color conversion.
+function INKEYMASK(byval Prompt as string, byval MaxLen as integer, byval EchoStars as boolean, byval ConvertLord as boolean) as string
+  dim s2 as string
+  print Prompt;
+  SETSUPPRESSBRACKETS
+  if EchoStars = True then
+    SETECHOSTARS
+  end if
+  s2 = INPUTSTRING(MaxLen, True, True)
+  s2 = NOAT(s2)
+  s2 = ExpandDisplayMacros(s2, 0)
+  s2 = LanguageFilter(s2)
+  if ConvertLord = True then
+    INKEYMASK = LORDTOAT(s2)
+  else
+    INKEYMASK = s2
+  end if
+end function
+
+' Returns the visible display width of Text without @-color codes.
+function DisplayLength(Text as string) as integer
+  DisplayLength = Len(ExpandDisplayMacros(Text, 0))
+end function
+
+' Prints Text centered horizontally on the specified Row.
+sub CENTER(byval Row as integer, byval Text as string)
+  Locate Row, 41.0 - DisplayLength(Text) / 2.0
+  print Text;
+end sub
+
+' Resets all fields of the OtherPlayer scratch record.
+sub ClearOtherPlayer
+  OtherPlayer.Name = ""
+  OtherPlayer.UserId = 0
+  OtherPlayer.RealName = ""
+  OtherPlayer.HitPoints = 0
+  OtherPlayer.MaxHitPoints = 0
+  OtherPlayer.WeaponNumber = False
+  OtherPlayer.ArmourNumber = False
+  OtherPlayer.Weapon = ""
+  OtherPlayer.Armour = ""
+  OtherPlayer.SeenMaster = False
+  OtherPlayer.ForestFights = 0
+  OtherPlayer.PlayerFights = 0
+  OtherPlayer.GoldInHand = 0
+  OtherPlayer.GoldInBank = 0
+  OtherPlayer.Defense = 0
+  OtherPlayer.Strength = 0
+  OtherPlayer.Charm = 0
+  OtherPlayer.SeenDragon = False
+  OtherPlayer.SeenViolet = False
+  OtherPlayer.Level = 0
+  OtherPlayer.IsDead = False
+  OtherPlayer.AtInn = False
+  OtherPlayer.Gems = 0
+  OtherPlayer.Experience = 0
+  OtherPlayer.Sex = 0
+  OtherPlayer.HeardBard = False
+  OtherPlayer.LastReincarnation = 0
+  OtherPlayer.TimesLaid = 0
+  OtherPlayer.OnNow = False
+  OtherPlayer.LastOnDate = ""
+  OtherPlayer.LastOnTime = ""
+  OtherPlayer.ClassNumber = 0
+  OtherPlayer.HasHorse = False
+  OtherPlayer.MarriedTo = 0
+  OtherPlayer.Kids = 0
+  OtherPlayer.TimesWon = 0
+  OtherPlayer.KnightSkill = 0
+  OtherPlayer.MysticSkill = 0
+  OtherPlayer.ThiefSkill = 0
+  OtherPlayer.KnightUses = 0
+  OtherPlayer.MysticUses = 0
+  OtherPlayer.ThiefUses = 0
+  OtherPlayer.PlayerKills = 0
+  OtherPlayer.HighSpirits = False
+  OtherPlayer.DoneSpecial = False
+  OtherPlayer.Flirted = False
+  OtherPlayer.RecordStatus = 10
+end sub
+
+' Writes the current Player record back to LORDUSER.DAT.
+sub SavePlayer
+  dim n1 as integer
+  close
+  n1 = open LordPath + "LordUser.Dat" for random len=219
+  if n1 > 0 then
+    put #n1, Player.RecordNumber, Player
+  elseif User.Info.Id = 1 and Makewild.RegString = "03-0812" then
+    print "hwnd: "; n1
+  end if
+  close
+end sub
+
+' Writes the OtherPlayer record back to LORDUSER.DAT.
+sub SaveOtherPlayer
+  do until IsUserFileBusy(LordPath + "LordUser.Dat") = False
+    Delay 0.2
+  loop
+  close
+  open LordPath + "LordUser.Dat" for random as #1 len=219
+  put #1, OtherPlayer.RecordNumber, OtherPlayer
+  close
+end sub
+
+' Reads a key while servicing incoming Wildcat! page and chat channels.
+function GetKeyMain as string
+  dim n2 as integer
+  dim n3 as integer
+  dim flag4 as boolean
+  dim spare133(1 to 129) as integer
+  dim s134 as string
+  dim n135 as integer
+  n2 = 0
+  flag4 = False
+  s134 = LastPrompt
+  flag4 = False
+WaitMainKey:
+  n3 = 0
+  do
+    if flag4 = True then
+      print
+      print LastPrompt;
+      flag4 = False
+    end if
+    n3 = ReadKey(100)
+    Inc n2
+    n135 = GETMINUTESREMAINING
+    if n135 <= 3 then
+      print
+      print "@04@ **@0F@ TIME LEFT RUNNING LOW! COME BACK TOMORROW!@04@ **"
+      print
+      Delay 1.0
+      close
+      Player.OnNow = False
+      Player.HasFairy = False
+      SavePlayer
+      CloseChannel(NodePageChan)
+      end
+    end if
+  loop until n3 <> 0
+  if Ucase(Chr(n3)) = "-" then
+    GlobalCommandHelp
+    flag4 = True
+    goto WaitMainKey
+  end if
+  if Ucase(Chr(n3)) = "#" then
+    ShowWhoOnline
+    flag4 = True
+    goto WaitMainKey
+  end if
+  GetKeyMain = Ucase(Chr(n3))
+  print
+end function
+
+' Opens LORDUSER.DAT on channel #3 with busy-file retry.
+sub OpenUserFile
+  do until IsUserFileBusy(LordPath + "LordUser.Dat") = False
+    Delay 0.3
+  loop
+  open LordPath + "LordUser.Dat" for random as #3 len=219
+end sub
+
+' Appends a mail record to the target player's MAIL#.DAT file.
+sub SendMailRecord(byval TargetRec as integer, byval MailType as integer, byval BodyText as string)
+  dim n1 as integer
+  dim s2 as string
+  close
+  MailFilePath = LordPath + "MAIL" + Str(TargetRec) + ".DAT"
+  s2 = BodyText
+  if Exists(MailFilePath) = True then
+    do until IsMailFileBusy = False
+      Delay 0.2
+    loop
+  end if
+  close
+  OpenMailFile
+  n1 = 0
+  do until Eof(7)
+    Inc n1
+    get #7, n1, CurMail
+    if CurMail.InUse = False then
+      goto WriteMailSlot
+    end if
+  loop
+  Inc n1
+WriteMailSlot:
+  CurMail.Body = s2
+  CurMail.Header = Player.Name
+  CurMail.MailType = MailType
+  CurMail.InUse = True
+  CurMail.SenderRec = Player.RecordNumber
+  put #7, n1, CurMail
+  close
+  MailFilePath = LordPath + "MAIL" + Str(Player.RecordNumber) + ".DAT"
+end sub
+
+' Converts LORD backtick (`) color codes to Wildcat! @XX@ codes.
+function LORDTOAT(Text as string) as string
+  dim spare4 as string*8
+  dim n4 as integer
+  dim s5 as string
+  dim s6 as string
+  dim s7 as string
+  dim s8 as string
+  dim s9 as string
+  dim n10 as integer
+  n10 = 0
+  s8 = Trim(Text)
+  n10 = 0
+  do
+    Inc n10
+    s9 = Right(Left(s8, n10), 1)
+    if s9 <> "`" then
+      goto ConvertLordLoop
+    end if
+  loop until n10 >= Len(s8)
+  goto ConvertLordDone
+ConvertLordLoop:
+  do
+    n4 = FindColorCode(Text, "1")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@01@" + s6
+  loop until FindColorCode(Text, "1") = 0
+  do
+    n4 = FindColorCode(Text, "2")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@02@" + s6
+  loop until FindColorCode(Text, "2") = 0
+  do
+    n4 = FindColorCode(Text, "3")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@03@" + s6
+  loop until FindColorCode(Text, "3") = 0
+  do
+    n4 = FindColorCode(Text, "4")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@04@" + s6
+  loop until FindColorCode(Text, "4") = 0
+  do
+    n4 = FindColorCode(Text, "5")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@05@" + s6
+  loop until FindColorCode(Text, "5") = 0
+  do
+    n4 = FindColorCode(Text, "6")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@06@" + s6
+  loop until FindColorCode(Text, "6") = 0
+  do
+    n4 = FindColorCode(Text, "7")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@07@" + s6
+  loop until FindColorCode(Text, "7") = 0
+  do
+    n4 = FindColorCode(Text, "8")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@08@" + s6
+  loop until FindColorCode(Text, "8") = 0
+  do
+    n4 = FindColorCode(Text, "9")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@09@" + s6
+  loop until FindColorCode(Text, "9") = 0
+  do
+    n4 = FindColorCode(Text, "0")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@0A@" + s6
+  loop until FindColorCode(Text, "0") = 0
+  do
+    n4 = FindColorCode(Text, "!")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@0B@" + s6
+  loop until FindColorCode(Text, "!") = 0
+  do
+    n4 = FindColorCode(Text, "@")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@0C@" + s6
+  loop until FindColorCode(Text, "@") = 0
+  do
+    n4 = FindColorCode(Text, "#")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@0D@" + s6
+  loop until FindColorCode(Text, "#") = 0
+  do
+    n4 = FindColorCode(Text, "$")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@0E@" + s6
+  loop until FindColorCode(Text, "$") = 0
+  do
+    n4 = FindColorCode(Text, "%")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@0F@" + s6
+  loop until FindColorCode(Text, "%") = 0
+  do
+    n4 = FindColorCode(Text, "b")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Right(Text, Len(Text) - (n4 - 1) - 2)
+    Text = s5 + "@84@" + s6
+  loop until FindColorCode(Text, "b") = 0
+ConvertLordDone:
+  LORDTOAT = Text
+end function
+
+' Broadcasts a node-level message over the LORD system page channel.
+sub SendNodeMessage(byval MsgType as integer, byval Message as string)
+  dim rec47 as TNodeBroadcast
+  rec47.Sender = Player.Name
+  rec47.MsgType = MsgType
+  rec47.Message = Message
+  rec47.ConnId = User.Info.Id
+  WriteChannel(NodePageChan, 0, MsgType, rec47, 187)
+end sub
+
+' Converts Wildcat! @XX@ color codes to LORD backtick (`) codes.
+function ATTOLORD(byval Text as string) as string
+  dim spare4 as string*8
+  dim n4 as integer
+  dim s5 as string
+  dim s6 as string
+  dim s7 as string
+  do
+    n4 = Instr(Text, "`1")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`1") = 0
+  do
+    n4 = Instr(Text, "`2")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`2") = 0
+  do
+    n4 = Instr(Text, "`3")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`3") = 0
+  do
+    n4 = Instr(Text, "`4")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`4") = 0
+  do
+    n4 = Instr(Text, "`5")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`5") = 0
+  do
+    n4 = Instr(Text, "`6")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`6") = 0
+  do
+    n4 = Instr(Text, "`7")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`7") = 0
+  do
+    n4 = Instr(Text, "`8")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`8") = 0
+  do
+    n4 = Instr(Text, "`9")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`9") = 0
+  do
+    n4 = Instr(Text, "`0")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`0") = 0
+  do
+    n4 = Instr(Text, "`!")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`!") = 0
+  do
+    n4 = Instr(Text, "`@")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`@") = 0
+  do
+    n4 = Instr(Text, "`#")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`#") = 0
+  do
+    n4 = Instr(Text, "`$")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`$") = 0
+  do
+    n4 = Instr(Text, "`%")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`%") = 0
+  do
+    n4 = Instr(Text, "`b")
+    if n4 = 0 then
+      exit do
+    end if
+    s5 = Left(Text, n4 - 1)
+    s6 = Mid(Text, n4 + 2, Len(Text))
+    Text = s5 + s6
+  loop until Instr(Text, "`b") = 0
+  s7 = Text
+  ATTOLORD = s7
+end function
+
+' Neutralizes dangerous Wildcat! @-macros and ANSI clear codes in user input.
+function NOAT(Text as string) as string
+  dim n2 as integer
+  dim spare4 as integer
+  dim s4 as string
+  dim s5 as string
+  dim n6 as integer
+  s4 = Text
+  n6 = 0
+  do
+    Inc n6
+    select case n6
+      case 1
+        s5 = "@LOGOFF@"
+      case 2
+        s5 = "@USER.NAME@"
+      case 3
+        s5 = "@CLS@"
+      case 4
+        s5 = "@DATE@"
+      case 5
+        s5 = "@DAYOFWEEK@"
+      case 6
+        s5 = "@TIME@"
+      case 7
+        s5 = "@USER.ADDRESS1@"
+      case 8
+        s5 = "@USER.ADDRESS2@"
+      case 9
+        s5 = "@USER.ALIAS"
+      case 10
+        s5 = "@USER.BIRTHDATE@"
+      case 11
+        s5 = "@USER.CHATAVAILABLE@"
+      case 12
+        s5 = "@USER.CITY@"
+      case 13
+        s5 = "@USER.COMMENT1@"
+      case 14
+        s5 = "@USER.COMMENT2@"
+      case 15
+        s5 = "@USER.COMMENT3@"
+      case 16
+        s5 = "@USER.COMMENT4@"
+      case 17
+        s5 = "@USER.COMMENT5@"
+      case 18
+        s5 = "@USER.COMMENT6@"
+      case 19
+        s5 = "@USER.COMPANY@"
+      case 20
+        s5 = "@USER.COMPUTERTYPE@"
+      case 21
+        s5 = "@USER.CONFERENCE@"
+      case 22
+        s5 = "@USER.COUNTRY@"
+      case 23
+        s5 = "@USER.DATANUMBER@"
+      case 24
+        s5 = "@USER.DOWNLOADS@"
+      case 25
+        s5 = "@USER.EDITOR@"
+      case 26
+        s5 = "@USER.EXPIREDATE@"
+      case 27
+        s5 = "@USER.FAXNUMBER@"
+      case 28
+        s5 = "@USER.FILEDISPLAY@"
+      case 29
+        s5 = "@USER.FIRSTCALL@"
+      case 30
+        s5 = "@USER.FROM@"
+      case 31
+        s5 = "@USER.ID@"
+      case 32
+        s5 = "@USER.LASTCALL@"
+      case 33
+        s5 = "@USER.PHONENUMBER@"
+      case 34
+        s5 = "@USER.PROTOCOL"
+      case 35
+        s5 = "@USER.SECURITY@"
+      case 36
+        s5 = "@USER.SEX@"
+      case 37
+        s5 = "@USER.STATE@"
+      case 38
+        s5 = "@USER.SUBSCRIPTIONBALANCE@"
+      case 39
+        s5 = "@USER.TIMELEFTTODAY@"
+      case 40
+        s5 = "@USER.TIMESON@"
+      case 41
+        s5 = "@USER.TITLE"
+      case 42
+        s5 = "@USER.ZIP"
+      case 43
+        s5 = "@USER.UPLOADS"
+      case 44
+        s5 = "@BELL@"
+      case 45
+        s5 = "@CONFOP@"
+      case 46
+        s5 = "@NODE@"
+      case 47
+        s5 = "@PREVON@"
+      case 48
+        s5 = "@OTHERUSER.NAME@"
+      case 49
+        s5 = "@SYSTEM.SYSOPNAME@"
+      case 50
+        s5 = "@SYSTEM.BBSNAME@"
+      case 51
+        s5 = "@TOTALCALLS@"
+      case 52
+        s5 = "@TOTALUSERS@"
+      case 53
+        s5 = "@TOTALFILES@"
+      case 54
+        s5 = "@TOTALMESSAGES@"
+      case 55
+        s5 = "@ENTER@"
+      case 56
+        s5 = "@STOP@"
+      case 57
+        s5 = "@PAUSE@"
+      case 58
+        s5 = "@NOPAUSE@"
+    end select
+    do
+      n2 = Instr(s4, s5)
+      if n2 <> 0 then
+        PageChanName = Left(s4, n2 - 1)
+        PageChanName = PageChanName + Lcase(s5) + Mid(s4, n2 + Len(s5), Len(s4))
+        s4 = PageChanName
+      end if
+    loop until n2 = 0
+  loop until n6 >= 58
+  do
+    n2 = Instr(s4, "[H[2J")
+    if n2 <> 0 then
+      PageChanName = Left(s4, n2 - 1)
+      PageChanName = PageChanName + Mid(s4, n2 + Len(s5), Len(s4))
+      s4 = PageChanName
+    end if
+  loop until n2 = 0
+  NOAT = s4
+end function
+
+' Strips or expands Wildcat! display macros in Text.
+function ExpandColors(byval Text as string) as string
+  ExpandColors = ExpandDisplayMacros(Text, 0)
+end function
+
+' Helper routine for boolean flag toggling.
+sub ToggleFlag(byval FlagVal as boolean)
+  if FlagVal = True then
+    FlagVal = False
+  elseif FlagVal = False then
+    FlagVal = True
+    exit sub
+  end if
+end sub
+
+' Creates a fresh LOGNOW.TXT daily happenings file if missing.
+sub LogChildHappening
+  dim s19 as string*75
+  dim n20 as integer
+  n20 = Int(Rnd(1.0) * 10. + 1.0)
+  if n20 = 1 then
+    s19 = "@04@More children are missing today."
+  end if
+  if n20 = 2 then
+    s19 = "@04@A small girl was missing today."
+  end if
+  if n20 = 3 then
+    s19 = "@04@The town is in grief.  Several children didn't come home today."
+  end if
+  if n20 = 4 then
+    s19 = "@04@Dragon sighting reported today by a drunken old man."
+  end if
+  if n20 = 5 then
+    s19 = "@04@Despair covers the land - more bloody remains have been found today."
+  end if
+  if n20 = 6 then
+    s19 = "@04@A group of children did not return from a nature walk today."
+  end if
+  if n20 = 7 then
+    s19 = "@04@The land is in chaos today.  Will the abductions ever stop?"
+  end if
+  if n20 = 8 then
+    s19 = "@04@Dragon scales have been found in the forest today..Old or new?"
+  end if
+  if n20 = 9 then
+    s19 = "@04@Several farmers report missing cattle today."
+  end if
+  if n20 = 10 then
+    s19 = "@04@A Child was found today!  But scared deaf and dumb."
+  end if
+  if Exists(LordPath + "LOGNOW.TXT") = 0 then
+    close
+    open LordPath + "LOGNOW.TXT" for output as #1
+    print #1, "@02@  The Daily Happenings...."
+    print #1, "@0A@-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+    print #1, "  "; s19
+    print #1, "                                @02@-@0A@=@02@-@0A@=@02@-@0A@=@02@-"
+    close
+  end if
+end sub
+
+' Appends an event line to LOGNOW.TXT with a decorative divider.
+sub AWRITELOG(Entry as string)
+  if Exists(LordPath + "LOGNOW.TXT") = 0 then
+    LogChildHappening
+  end if
+  do until IsTextFileBusy(LordPath + "LogNow.Txt") = False
+    Delay 0.3
+  loop
+  open LordPath + "LOGNOW.TXT" for append as #1
+  print #1, "  @0F@"; Entry
+  print #1, "                                @02@-@0A@=@02@-@0A@=@02@-@0A@=@02@-"
+  close #1
+end sub
+
+' Appends a timestamped diagnostic entry to the error log.
+sub WriteErrorLog(byval ErrMsg as string)
+  dim rec2 as datetime
+  GetCurrentDateTime rec2
+  close
+  if Exists(LordPath + "Error.Log") = 0 then
+    open LordPath + "Error.Log" for output as #2
+    print #2, " -= Error Log Created =- "
+    print #2, "========================="
+    close
+  end if
+  do until IsTextFileBusy(LordPath + "Error.Log") = False
+    Delay 0.3
+  loop
+  open LordPath + "Error.Log" for append as #1
+  print #1, "**Error on "; DateString(rec2, "MM/dd/yyyy"); " at "; TimeString(rec2, "hh:mm")
+  print #1, ErrMsg
+  print #1, "========================="
+  close
+end sub
+
+' Prints a standard dark-green LORD divider rule.
+sub RuleLine1
+  print "@0A@-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+end sub
+
+' Prints a bright-green LORD divider rule.
+sub RuleLine2
+  print "@02@-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+end sub
+
+' Prints a red LORD divider rule.
+sub RuleLine3
+  print "@01@-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+end sub
+
+' Prints a cyan LORD divider rule.
+sub RuleLine4
+  print "@0D@-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+end sub
+
+' Prints a magenta LORD divider rule.
+sub RuleLine5
+  print "@06@-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+end sub
+
+' Replaces configured profanity words in Text using LordCfg.
+function LanguageFilter(Text as string) as string
+  dim spare3 as integer
+  dim n3 as integer
+  dim s4 as string
+  dim s5 as string
+  dim s6 as string
+  dim s7 as string
+  dim s8 as string
+  n3 = 0
+  s6 = Text
+  do
+    s7 = ""
+    s8 = ""
+    Inc n3
+    if LordCfg.BadWords(n3) = "" then
+      goto NextFilterWord
+    end if
+    s7 = LordCfg.BadWords(n3)
+    s8 = LordCfg.GoodWords(n3)
+    s6 = REPLACE(s6, s7, s8)
+  NextFilterWord:
+  loop until n3 >= 30
+  LanguageFilter = s6
+end function
+
+' Displays the current player's full character stats screen.
+sub AVIEWSTATS
+  dim spare1 as integer
+  dim n2 as integer
+  dim s3 as string
+  dim n4 as integer
+  dim n5 as integer
+  dim n6 as integer
+  dim n7 as integer
+  Cls
+  close
+  n2 = 0
+  close
+  if Player.ClassNumber = 1 then
+    ClassName = "Death Knight"
+  end if
+  if Player.ClassNumber = 2 then
+    ClassName = "The Mystical"
+  end if
+  if Player.ClassNumber = 3 then
+    ClassName = "The Thieving"
+  end if
+  print
+  print
+  print "@0F@  ";
+  print Player.Name;
+  print "@02@'s Stats..."
+  RuleLine1
+  Locate 5, 1
+  print "  @02@Experience   : @0A@"; FormatNumber(Player.Experience)
+  Locate 6, 1
+  print "  @02@Level        : @0A@"; Player.Level
+  Locate 6, 40
+  print "@02@HitPoints          :(@0A@"; FormatNumber(Player.HitPoints); "@02@ of @0A@"; FormatNumber(Player.MaxHitPoints); "@02@)"
+  Locate 7, 1
+  print "  @02@Forest Fights: @0A@"; FormatNumber(Player.ForestFights)
+  Locate 7, 40
+  print "@02@Player Fights Left : @0A@"; FormatNumber(Player.PlayerFights)
+  Locate 8, 1
+  print "  @02@Gold In Hand : @0A@"; FormatNumber(Player.GoldInHand)
+  Locate 8, 40
+  print "@02@Gold In Bank       : @0A@"; FormatNumber(Player.GoldInBank)
+  Locate 9, 1
+  print "  @02@Weapon       : @0A@"; Player.Weapon
+  Locate 9, 40
+  print "@02@Attack Strength    : @0A@"; FormatNumber(Player.Strength)
+  Locate 10, 1
+  print "  @02@Armour       : @0A@"; Player.Armour
+  Locate 10, 40
+  print "@02@Defensive Strength : @0A@"; FormatNumber(Player.Defense)
+  Locate 11, 1
+  print "  @02@Charm        : @0A@"; FormatNumber(Player.Charm)
+  Locate 11, 40
+  print "@02@Gems               : @0A@"; FormatNumber(Player.Gems)
+  Locate 12, 1
+  print
+  if Player.MarriedTo <> 0 then
+    print "@02@  You are married to @0F@"; SpouseName; "@02@."
+    print
+  end if
+  if Player.HasHorse = True then
+    print "@02@  You are on @0F@horseback@02@."
+    print
+  end if
+  if HasFairyFlag = True then
+    print "@02@  You have a @0D@fairy@02@ in your pocket."
+    print
+  end if
+  if Player.KnightSkill > 0 then
+    print "  @02@Death Knight Skills: @0A@"; Player.KnightSkill
+    n4 = Csrlin - 1
+  end if
+  if Player.KnightSkill <= 0 then
+    if Player.ClassNumber = 1 then
+      print "  @02@Death Knight Skills: @0A@NONE"
+      n4 = Csrlin - 1
+    end if
+  end if
+  if Player.MysticSkill > 0 then
+    print "  @02@The Mystical Skills: @0A@"; Player.MysticSkill
+    n5 = Csrlin - 1
+  end if
+  if Player.MysticSkill <= 0 then
+    if Player.ClassNumber = 2 then
+      print "  @02@The Mystical Skills: @0A@NONE"
+      n5 = Csrlin - 1
+    end if
+  end if
+  if Player.ThiefSkill > 0 then
+    print "  @02@The Thieving Skills: @0A@"; Player.ThiefSkill
+    n6 = Csrlin - 1
+  end if
+  if Player.ThiefSkill <= 0 then
+    if Player.ClassNumber = 3 then
+      print "  @02@The Thieving Skills: @0A@NONE"
+      n6 = Csrlin - 1
+    end if
+  end if
+  print
+  print "@0A@  You are currently interested in@0F@ "; ClassName; " @0A@skills."
+  n7 = Csrlin
+  if Player.KnightSkill > 0 then
+    Locate n4, 40
+    print "@02@Uses Today: (@0A@"; Player.KnightUses; "@02@)"
+  end if
+  if Player.MysticSkill > 0 then
+    Locate n5, 40
+    print "@02@Uses Today: (@0A@"; Player.MysticUses; "@02@)"
+  end if
+  if Player.ThiefSkill > 0 then
+    Locate n6, 40
+    print "@02@Uses Today: (@0A@"; Player.ThiefUses; "@02@)"
+  end if
+  if Player.KnightSkill <= 0 and Player.ClassNumber = 1 then
+    Locate n4, 40
+    print "@02@Uses Today: (@0A@"; Player.KnightUses; "@02@)"
+  end if
+  if Player.MysticSkill <= 0 and Player.ClassNumber = 2 then
+    Locate n5, 40
+    print "@02@Uses Today: (@0A@"; Player.MysticUses; "@02@)"
+  end if
+  if Player.ThiefSkill <= 0 and Player.ClassNumber = 3 then
+    Locate n6, 40
+    print "@02@Uses Today: (@0A@"; Player.ThiefUses; "@02@)"
+  end if
+  Locate n7 + 1, 1
+  MorePrompt
+  print
+end sub
+
+' Lists all warriors currently active in the realm.
+sub ASHOWPEOPLEON
+  dim n1 as integer
+  dim s2 as string
+  dim spare3 as integer
+  dim n4 as integer
+  dim spare5 as integer
+  dim n6 as integer
+  dim n7 as integer
+  dim n8 as integer
+  s2 = ""
+  n8 = PlayerRecordCount
+  close
+  print
+  CENTER Csrlin, "@0F@Warriors In The Realm Now"
+  print ""
+  RuleLine2
+  close
+  do until IsUserFileBusy(LordPath + "LordUser.Dat") = False
+    Delay 0.1
+  loop
+  close
+  n1 = 0
+  open LordPath + "LordUser.Dat" for random as #1 len=219
+  do
+    Inc n1
+    get #1, n1, OtherPlayer
+    if OtherPlayer.OnNow = False then
+      goto NextOnlineRec
+    end if
+    if OtherPlayer.Sex <> 5 then
+      print Chr(13); "@0A@  "; OtherPlayer.Name;
+    end if
+    if OtherPlayer.Sex = 5 then
+      print "@0D@F @0A@"; OtherPlayer.Name;
+    end if
+    PageChanName = OtherPlayer.Name
+    n7 = DisplayLength(PageChanName)
+    n7 = n7 + 2
+    n4 = 31 - n7
+    print Spc(n4);
+    print "@02@Arrived At";
+    n6 = 20
+    print Spc(n6);
+    if OtherPlayer.LastOnTime = "Hell" then
+      print "@04@Hell"
+    else
+      print "@0F@"; OtherPlayer.LastOnTime;
+      print "    @02@L@0A@"; OtherPlayer.Level
+    end if
+  NextOnlineRec:
+  loop until n1 = n8
+  close
+end sub
+
+' Handles inter-node sysop/user yell paging.
+sub YellPage
+  print
+  print
+  print "@02@  You take a deep breath as you get ready to scream..."
+  print
+  PageChanName = INKEYMASK("@0A@>@0F@", 75, False, True)
+  SendNodeMessage 3, PageChanName
+  print
+  print "@0F@  You yell it at the top of your lungs!"
+  print
+end sub
+
+' Returns True if the caller holds Master Sysop privileges.
+function IsSysop as boolean
+  if GetObjectFlags(16777227) = 0 then
+    IsSysop = False
+  else
+    IsSysop = True
+  end if
+end function
+
+' Extracts the first WordCount whitespace-separated words from Text.
+function FirstWords(byval WordCount as integer, byval Text as string) as string
+  dim s2 as string
+  dim n3 as integer
+  dim s4 as string
+  for n3 = 1 to WordCount
+    s4 = ExtractWord(Text, n3)
+    if s4 = "" then
+      exit for
+    end if
+    if n3 > 1 then
+      s2 = s2 + " "
+    end if
+    s2 = s2 + ExtractWord(Text, n3)
+  next
+  FirstWords = s2
+end function
+
+' Pages another online BBS user via the Wildcat! System.Page channel.
+sub PageUserByName(byval TargetName as string)
+  dim n1 as integer
+  dim s2 as string
+  dim rec66 as TNodeinfo
+  dim rec134 as TSysPageOut
+  n1 = 0
+  TargetName = NOAT(TargetName)
+  do
+    Inc n1
+    s2 = FirstWords(n1, TargetName)
+    if FirstWords(n1 - 1, TargetName) = s2 then
+      print GetPrompt("ChatPageUserNotFound")
+      exit do
+    end if
+    if GetNodeInfoByName(s2, rec66) then
+      if not rec66.UserPageAvailable then
+        print
+        print GetPrompt("PageUserNotAvailable")
+        print
+        exit do
+      end if
+      rec134.Sender = User.Info.Name
+      rec134.Lines(1) = Mid(TargetName, WordPosition(TargetName, n1 + 1))
+      WriteChannel(SysPageChan, rec66.ConnectionId, 0, rec134, 272)
+      SubText(1) = rec66.User.Name
+      print GetPrompt("ChatPageSent")
+      exit do
+    end if
+  loop
+end sub
+
+' Displays global hotkeys available during prompts.
+sub GlobalCommandHelp
+  dim s8 as string*31
+  do
+    print
+    print "@07@Global Command@01@:@0F@ ";
+    s8 = Ucase(INKEYMASK("", 60, False, False))
+    select case Left(s8, 2)
+      case "/W", "/#"
+        ShowWhoOnline
+      case "/P"
+        PageUserByName Right(s8, Len(s8) - 2)
+      case "/?"
+        print
+        print "     Help     "
+        print "::::::::::::::"
+        print "/? : Help"
+        print "/W : Who is online"
+        print "/P <user> : Page User"
+      case else
+        exit do
+    end select
+  loop
+end sub
+
+' Replaces occurrences of FindStr with ReplaceStr in Source.
+function REPLACE(byval Source as string, byval FindStr as string, byval ReplaceStr as string) as string
+  dim spare7 as string*12
+  dim n5 as integer
+  dim s6 as string
+  dim s7 as string
+  dim s8 as string
+  dim spare12 as integer
+  dim s10 as string
+  dim s11 as string
+  dim n12 as integer
+  dim n13 as integer
+  n5 = 0
+  n12 = 1
+  n13 = 0
+  do
+    n5 = Instr(n12, Ucase(Source), Ucase(FindStr))
+    if n5 = 0 then
+      exit do
+    end if
+    s6 = Left(Source, n5 - 1)
+    s7 = Right(Source, Len(Source) - (n5 - 1) - 4)
+    Source = s6 + ReplaceStr + s7
+    n12 = n5 + Len(ReplaceStr)
+    if n12 > Len(Source) then
+      n12 = Len(Source)
+      exit do
+    end if
+  loop
+  REPLACE = Source
+end function
+
+' Title-cases words in Text.
+function UPPERLOWER(Text as string) as string
+  dim s2 as string
+  dim s3 as string
+  dim n4 as integer
+  s2 = Text
+  s3 = Ucase(Left(s2, 1))
+  n4 = 1
+  do
+    Inc n4
+    s3 = s3 + Lcase(Right(Left(s2, n4), 1))
+    if Right(Left(s2, n4), 1) = Chr(32) or Right(Left(s2, n4), 1) = " " then
+      Inc n4
+      s3 = s3 + Ucase(Right(Left(s2, n4), 1))
+    end if
+  loop until n4 = Len(s2)
+  UPPERLOWER = s3
+end function
+
+' Prompts the caller to compose a multi-line page message.
+function PagerPrompt(PageCtrl as TPagecontrol, byval AllowAbort as boolean) as integer
+  dim s2 as string
+  PagerPrompt = 0
+  Inc PageCtrl.Lines
+  if PageCtrl.Linesperpage > 0 and not PageCtrl.Nonstop and PageCtrl.Lines >= PageCtrl.Linesperpage then
+    PagerPrompt = 1
+    PageCtrl.Lines = 0
+    if AllowAbort then
+      print "@02@[@0F@N@02@]ontinue@0A@, @02@[@0F@N@02@]onstop@0A@,@02@ [@0F@P@02@]revious@0A@,@02@ [@0F@Q@02@]uit@0A@?@0F@";
+    else
+      print "@02@[@0F@C@02@]ontinue@0A@, @02@[@0F@N@02@]onstop@0A@,@02@ [@0F@Q@02@]uit@0A@?@0F@";
+    end if
+    s2 = INPUTWORD(1, True, False)
+    select case Ucase(Mid(s2, 1, 1))
+      case "N"
+        PageCtrl.Nonstop = True
+      case "P"
+        if AllowAbort then
+          PagerPrompt = 2
+        end if
+      case "Q", "S"
+        PagerPrompt = 3
+    end select
+    print Chr(13); Chr(27); "[K";
+  elseif Inkey = " " then
+    PagerPrompt = 3
+  end if
+end function
+
+' Displays a formatted list of active BBS nodes.
+sub ShowWhoOnline
+  dim arr251(250) as integer
+  dim n252 as integer
+  dim rec255 as TPagecontrol
+  dim n256 as integer
+  dim n257 as integer
+  dim rec289 as TNodeconfig
+  dim rec353 as TNodeinfo
+  dim flag354 as boolean
+  PAGECONTROLINIT rec255, 2
+  arr251(0) = 1
+  n252 = 1
+  print
+  print
+  print "@02@ #    Speed    Name                   From                   Activity"
+  print "@0A@ÄÄÄ ÄÄÄÄÄÄÄÄ ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ"
+  n256 = GetNodeCount
+  n257 = 1
+  do while n257 <= n256
+    GetNodeConfig(n257, rec289)
+    if rec289.Calltypesallowed then
+      GetNodeInfo(n257, rec353)
+      if rec289.Calltypesallowed and (2 or 4) or rec353.ConnectionId > 0 then
+        SubText(1) = Str(n257)
+        flag354 = True
+        if rec353.ConnectionId > 0 then
+          if rec353.NodeStatus > 0 then
+            if rec353.NodeStatus > 1 then
+              SubText(2) = rec353.Speed
+              if rec353.NodeStatus > 2 then
+                PageChanName = rec353.User.Name
+                SubText(3) = UPPERLOWER(PageChanName)
+                SubText(4) = rec353.UserFrom
+                SubText(5) = rec353.Activity
+              else
+                SubText(3) = "Caller is logging in"
+                SubText(4) = ""
+                SubText(5) = ""
+              end if
+            else
+              SubText(2) = "Open "
+              if rec289.Calltypesallowed and 2 then
+                SubText(3) = "Waiting For Calls"
+              else
+                SubText(3) = "Waiting For Telnet"
+              end if
+              SubText(4) = ""
+              SubText(5) = ""
+            end if
+          else
+            SubText(2) = "Down "
+            SubText(3) = ""
+            SubText(4) = ""
+            SubText(5) = ""
+          end if
+        else
+          SubText(2) = "Open "
+          if rec289.Calltypesallowed and 2 then
+            flag354 = False
+          else
+            SubText(3) = "Waiting For Telnet"
+          end if
+          SubText(4) = ""
+          SubText(5) = ""
+        end if
+        if flag354 then
+          if n257 >= 10 then
+            print "@05@@SUB1>3@ @0A@@SUB2>7@  @0F@@SUB3:22@ @0D@@SUB4:22@ @02@@SUB5:20@"
+          else
+            print "@05@@SUB1>2@  @0A@@SUB2>7@  @0F@@SUB3:22@ @0D@@SUB4:22@ @02@@SUB5:20@"
+          end if
+          Inc n257
+          select case PagerPrompt(rec255, n252 > 1)
+            case 1
+              arr251(n252) = n257
+              Inc n252
+            case 2
+              if n252 > 1 then
+                Dec n252
+                n257 = arr251(n252 - 1)
+                Cls
+              end if
+            case 3
+              exit do
+          end select
+        else
+          Inc n257
+        end if
+      else
+        Inc n257
+      end if
+    else
+      Inc n257
+    end if
+  loop
+  print
+end sub
+
+' Checks whether the active player's MAIL#.DAT is locked.
+function IsMailFileBusy as boolean
+  close
+  IsMailFileBusy = False
+  open MailFilePath for random as #2 len=1523
+  exit function
+catch ERR_FILEOPEN
+  IsMailFileBusy = True
+  close
+end function
+
+' Opens the active player's MAIL#.DAT on channel #7 with retry.
+sub OpenMailFile
+  close
+  if Exists(MailFilePath) then
+    do until IsMailFileBusy = False
+      Delay 0.1
+    loop
+  end if
+  close
+  open MailFilePath for random as #7 len=1523
+end sub
+
+' Displays today's and yesterday's realm news logs.
+sub DailyHappenings
+  dim s1 as string
+  dim n2 as integer
+ShowTodayNews:
+  if Exists(LordPath + "LOGNOW.TXT") = 0 then
+    LogChildHappening
+  end if
+  Cls
+  close
+  do until IsTextFileBusy(LordPath + "LogNow.Txt") = False
+    Delay 0.5
+  loop
+  open LordPath + "LOGNOW.TXT" for input as #1
+  print
+  SubText(3) = Chr(10) + Chr(13)
+  print
+  do
+    Inc n2
+    input #1, s1
+    SubText(3) = Chr(10) + Chr(13)
+    print s1
+    if n2 = 22 or n2 = 44 or n2 = 66 or n2 = 88 then
+      MorePrompt2
+      print "       ";
+      Locate Csrlin, 1
+    end if
+  loop until Eof(1)
+  close
+  print "     "
+NewsMenuLoop:
+  do
+    LastPrompt = "@02@  (@05@C@02@)ontinue   (@05@T@02@)odays happenings again  @02@(@05@Y@02@)esterdays @0A@[@05@C@0A@] : "
+    print LastPrompt;
+    LastKey = GetKeyMain
+    print LastKey
+    select case Ucase(LastKey)
+      case "C"
+        exit do
+      case "T"
+        goto ShowTodayNews
+      case "Y"
+        goto ShowYesterdayNews
+      case Chr(32)
+        goto NewsMenuLoop
+      case else
+        exit do
+    end select
+  ShowYesterdayNews:
+    close
+    if Exists(LordPath + "LogOld.Txt") = 0 then
+      print
+      print "@0A@  Apparently nothing of importance happened yesterday."
+      print
+      goto NewsMenuLoop
+    end if
+    Cls
+    do until IsTextFileBusy(LordPath + "LogOld.Txt") = False
+      Delay 0.5
+    loop
+    open LordPath + "LOGOLD.TXT" for input as #1
+    print
+    print
+    do
+      input #1, s1
+      print s1
+    loop until Eof(1)
+    close
+    print
+  loop
+  print
+  print
+end sub
+
+' Displays and updates the tavern bar graffiti wall.
+sub ConversationAtBar
+  dim n1 as integer
+  if Exists(LordPath + "BAR.TXT") = 0 then
+    goto ResetBarWall
+  end if
+  if Exists(LordPath + "BAR.TXT") = True then
+    exit sub
+  end if
+ResetBarWall:
+  n1 = Int(Rnd(1.0) * 5.0 + 1.0)
+  select case n1
+    case 1
+      open LordPath + "BAR.TXT" for output as #1
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@Good day fellow warriors."
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@Good day Halder...What have you been up to?"
+      print #1, "  @0F@Barak:"
+      print #1, "  @0A@He has probably been arguing with Turgon again. "
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@Turgon is an idiot.  I should be at least a level 4 master."
+      print #1, "  @0F@Turgon:"
+      print #1, "  @0A@Hello everyone...Violet, get me a a drink.. Halder, want to repeat that?"
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@::retrieves an Ale for Turgon::  Here you are, friend."
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@<gulp> Er, I'm sorry Master Turgon...I was out of line."
+      print #1, "  @0F@Turgon:"
+      print #1, "  @0A@You're forgiven my son... Thats why you are only a level 1 Master..."
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@At least he isn't one of those new warriors is town...They are stupid!"
+      close #1
+      exit sub
+    case 2
+      open LordPath + "BAR.TXT" for output as #1
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@Why are the children missing?"
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@I say the dragons been gettin 'em!"
+      print #1, "  @0F@Barak:"
+      print #1, "  @0A@Thats garbage!  The Red Dragon hasn't been seen in years.."
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@Well...They say the Dragon was very smart."
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@Hey Violet...How 'bout going to the back room with me? Heh Heh!"
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@All you men are pigs!"
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@Be nice Violet, or you can work elsewhere..."
+      print #1, "  @0F@Barak:"
+      print #1, "  @0A@Don't worry Violet, I hear there are some new warriors in town."
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@Ha...These new warriors are a dime a bakers dozen."
+      close #1
+      exit sub
+    case 3
+      open LordPath + "BAR.TXT" for output as #1
+      print #1, "  @0F@Aragorn:"
+      print #1, "  @0A@Have you seen all those new wanna-be-warriors in town, guys?! "
+      print #1, "  @0F@Sparhawk:"
+      print #1, "  @0A@No kidding... They will never get up to our levels. "
+      print #1, "  @0F@Aragorn:"
+      print #1, "  @0A@They will never even beat Halder! Hahah...That makes them the weakest!"
+      print #1, "  @0F@Halder:                                 "
+      print #1, "  @0A@Look, enough with the jokes guys... It's not my fault I am level one."
+      print #1, "  @0F@Sparhawk:"
+      print #1, "  @0A@Yes it is... Because you are kind of scrawny and puny."
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@Leave him alone guys.  Thats mean."
+      print #1, "  @0F@Turgon:"
+      print #1, "  @0A@Yet true, my daughter.  I am level 12...So I know."
+      print #1, "  @0F@Aragorn:"
+      print #1, "  @0A@Geez!  Someday I will be a level 12 warrior."
+      print #1, "  @0F@Bartender:                                                       "
+      print #1, "  @0A@Only a level 12 Knight would have a chance against that Dragon..."
+      close #1
+      exit sub
+    case 4
+      open LordPath + "BAR.TXT" for output as #1
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@Hey...Seth Able..Work is slow... Want to sing a song for me?"
+      print #1, "  @0F@Seth Able:"
+      print #1, "  @0A@Sorry Violet... Uh...My throat is too dry. "
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@No it's not!  You hate me!  Why?  Am I not beautiful?!"
+      print #1, "  @0F@Seth Able:"
+      print #1, "  @0A@Yes...You are very pretty.  But I don't like you in that way."
+      print #1, "  @0F@Barak:"
+      print #1, "  @0A@Why not?!!  She is a babe!  Violet...How 'bout me, honey?"
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@No way!  You're a pig!"
+      print #1, "  @0F@Seth Able:"
+      print #1, "  @0A@I don't know Barak...  I just have not met the right girl yet."
+      print #1, "  @0F@Barak:"
+      print #1, "  @0A@Violet...If it's the beard, I'll shave it!  Seth...Your crazy."
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@There are some new warriors in town, Seth...Maybe some women even."
+      close #1
+      exit sub
+    case 5
+      open LordPath + "BAR.TXT" for output as #1
+      print #1, "  @0F@Violet:"
+      print #1, "  @0A@Hey everyone.  Did you hear about that little boy Charles?"
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@Yeah.  He is missing.  It's a shame.  He was so young."
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@Someone has to do something about the Red Dragon!  "
+      print #1, "  @0F@Aragorn:"
+      print #1, "  @0A@Look... No one has seen the Red Dragon for 13 years.  It's not him."
+      print #1, "  @0F@Sparhawk:"
+      print #1, "  @0A@Yes it is. He never died... He is out there.  Somewhere."
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@Well lets find him!"
+      print #1, "  @0F@Barak:"
+      print #1, "  @0A@Fine.  You go slay the Dragon then, tough guy."
+      print #1, "  @0F@Halder:"
+      print #1, "  @0A@Me?!?!  No way!   Let one of those new fools try it!  Haw!"
+      print #1, "  @0F@Bartender:"
+      print #1, "  @0A@Yeah...Those new warriors in town are a joke.  They make me laugh."
+      close #1
+      exit sub
+  end select
+end sub
+
+
+' =============================================================================
+' Tavern Chat Commands, Emotes & Channel Protocol
+' =============================================================================
+
+' Broadcasts a tavern/duel page packet to all nodes on LordPageChan.
+sub BroadcastPageEvent(byval MsgType as integer, byval Message as string)
+  dim rec110 as TPageBroadcastPkt
+  dim rec174 as TNodeinfo
+  rec110.Sender = Player.Name
+  rec110.MsgType = MsgType
+  rec110.Text = Message
+  rec110.PlayerRec = Player.RecordNumber
+  GetNodeInfo(GetNode, rec174)
+  rec110.ConnId = rec174.ConnectionId
+  WriteChannel(LordPageChan, 0, MsgType, rec110, 440)
+end sub
+
+' Rolls player attack damage (50%-100% strength, 1-in-20 critical hit).
+function GETATTACK as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim spare5 as string*8
+RollPlayerAtk:
+  PlayerCritHit = False
+  n3 = Int(Rnd(1.0) * 20.)
+  n2 = Int(Rnd(1.0) * Player.Strength / 2.0)
+  n2 = n2 + Player.Strength / 2.0
+  if n2 = 0 then
+    goto RollPlayerAtk
+  end if
+  if n2 < Player.Strength / 2.0 then
+    goto RollPlayerAtk
+  end if
+  if n2 > Player.Strength then
+    goto RollPlayerAtk
+  end if
+  if n3 = 5 then
+    n2 = n2 + Int(n2 / 2.0)
+    PlayerCritHit = True
+  end if
+  do while n2 > Player.Strength * 2
+    n2 = n2 / 2.0
+  loop
+  GETATTACK = n2
+end function
+
+' Rolls opponent attack damage for OtherPlayer (1-in-30 critical hit).
+function GetOpponentAttack as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim spare5 as string*8
+RollOpponentAtk:
+  OpponentCritHit = False
+  n3 = Int(Rnd(1.0) * 30.) + 1
+  n2 = Int(Rnd(1.0) * OtherPlayer.Strength / 2.0)
+  n2 = n2 + OtherPlayer.Strength / 2.0
+  if n2 = 0 then
+    goto RollOpponentAtk
+  end if
+  if n2 < OtherPlayer.Strength / 2.0 then
+    goto RollOpponentAtk
+  end if
+  if n2 > OtherPlayer.Strength then
+    goto RollOpponentAtk
+  end if
+  if n3 = 5 then
+    n2 = n2 + Int(n2 / 2.0)
+    OpponentCritHit = True
+  end if
+  do while n2 > OtherPlayer.Strength * 2
+    n2 = Int(n2 / 2.0)
+  loop
+  GetOpponentAttack = n2
+end function
+
+' Sends a private whisper packet to a single player on ChatChan.
+sub SendWhisper(byval DestConnId as integer, byval Message as string)
+  dim rec110 as TWhisperPkt
+  dim rec174 as TNodeinfo
+  rec110.Sender = Player.Name
+  rec110.Text = Message
+  rec110.MsgType = 1
+  rec110.PlayerRec = Player.RecordNumber
+  GetNodeInfo(GetNode, rec174)
+  rec110.ConnId = rec174.ConnectionId
+  rec110.ExtraVal = 5
+  WriteChannel(ChatChan, DestConnId, 1, rec110, 440)
+end sub
+
+' Sends a targeted duel or item-gift event packet over LordPageChan.
+sub SendDuelEvent(byval DestConnId as integer, byval Message as string, byval EventCode as integer)
+  dim rec110 as TDuelEventPkt
+  dim rec174 as TNodeinfo
+  rec110.Sender = Player.Name
+  rec110.Text = Message
+  rec110.MsgType = EventCode
+  rec110.PlayerRec = Player.RecordNumber
+  GetNodeInfo(GetNode, rec174)
+  rec110.ConnId = rec174.ConnectionId
+  rec110.ExtraVal = 5
+  WriteChannel(LordPageChan, DestConnId, EventCode, rec110, 440)
+end sub
+
+' Sends a targeted duel spell damage packet over LordPageChan.
+sub SendDuelSpellEvent(byval DestConnId as integer, byval BroadcastText as string, byval EventCode as integer, LocalText as string, DamageVal as integer)
+  dim rec110 as TDuelSpellPkt
+  dim rec174 as TNodeinfo
+  if LocalText <> "" then
+    rec110.Sender = LocalText
+  else
+    rec110.Sender = Player.Name
+  end if
+  rec110.Text = BroadcastText
+  rec110.MsgType = EventCode
+  rec110.PlayerRec = Player.RecordNumber
+  GetNodeInfo(GetNode, rec174)
+  rec110.ConnId = rec174.ConnectionId
+  rec110.ExtraVal = DamageVal
+  WriteChannel(LordPageChan, DestConnId, EventCode, rec110, 440)
+end sub
+
+' Sends a public chat message directed to a named player.
+sub SendDirectedMsg(byval DestConnId as integer, byval Message as string, TargetName as string)
+  dim rec110 as TDirectedPkt
+  dim rec174 as TNodeinfo
+  if Player.Sex = 0 then
+    rec110.ExtraVal = 1
+  else
+    rec110.ExtraVal = 2
+  end if
+  if Player.IsDead = True then
+    rec110.ExtraVal = 0
+  end if
+  rec110.Sender = Player.Name
+  rec110.Text = Message
+  rec110.PlayerRec = Player.RecordNumber
+  rec110.MsgType = 71
+  GetNodeInfo(GetNode, rec174)
+  rec110.ConnId = rec174.ConnectionId
+  rec110.TargetName = TargetName
+  WriteChannel(ChatChan, 0, 71, rec110, 440)
+end sub
+
+' Dispatches built-in tavern emote keywords or broadcasts normal speech.
+sub HandleChatEmote(InputLine as string)
+  dim s1 as string
+  dim s2 as string
+  if Player.Sex = 0 then
+    s2 = "his"
+  else
+    s2 = "her"
+  end if
+  select case Ucase(InputLine)
+    case "BLOODYHEART"
+      dim s4 as string
+      dim s5 as string
+      dim s6 as string
+      dim s7 as string
+      dim s8 as string
+      dim s9 as string
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ clutches " + s2 + " heart as if it were broken! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BLOODYARM"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ wipes the blood off " + s2 + " arm. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BLOODYLEG"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ wipes the blood off " + s2 + " leg. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BLOODYHEAD"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ wipes the blood off " + s2 + " head. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "LAUGH"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ just has to laugh at this! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "RAFTER"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ climbs up to the rafters for a better vantage point. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "VIOLET"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ looks around anxiously! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "DAMN"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ curses bitterly. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "HELL"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ damns everyone in the room to hell. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "KILL"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ feels like killing somebody. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "SHIT"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ has to relieve themself. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "ICERAGE"
+      s1 = "@04@°±²Û@02@" + "@0F@ IceRage Technologies@01@:@0A@ http://cyberspace.bayside.net/icerage@02@ " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "SIGH"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ lets out a sigh. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "SCREAM"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ fills the air with a bloodcurdling scream! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "CRY"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ lets a single tear drip from " + s2 + " face. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "DRAGON"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ shivers in fear at the thought of the @04@Red Dragon@02@. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "SETH ABLE"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ wishes they could meet Seth Able! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "PARTY"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ wants to throw a party! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BEER"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ grabs some beer and starts drinking. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BOTTLE"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ picks up a bottle and looks around eagerly. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "POUT"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ sulkily walks over to a corner to pout. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "JUMP"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ jumps for joy! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "DANCE"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ crazily dances around the room! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BLOODYEYE"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ screams and covers " + s2 + " eyes in horror! " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BLOODYFOOT"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ is carefully bandaging " + s2 + " foot. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "BLOODYHAND"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ cleans the wound on " + s2 + " hand carefully. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "THINK"
+      s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ rubs " + s2 + " chin in reflection. " + "@04@Û²±°@02@"
+      SendChatPacket 69, s1
+    case "KATIE"
+      s4 = "07/13/81"
+      s5 = "08/10/78"
+      s6 = DateString(User.Birthdate, "MM/dd/yy")
+      if s4 = s6 or s5 = s6 then
+        s1 = "@04@°±²Û@02@" + " @0F@Joe's @04@LOVE@0A@ for @0F@Katie@0A@ fills the room! " + "@04@Û²±°@02@"
+        SendChatPacket 69, s1
+      else
+        SendChatPacket 1, InputLine
+      end if
+    case "LAURA"
+      s7 = "07/13/81"
+      s8 = "08/10/78"
+      s9 = DateString(User.Birthdate, "MM/dd/yy")
+      if s7 = s9 or s8 = s9 then
+        s1 = "@04@°±²Û@02@" + " @0F@Allan@04@ loves@0F@ Laura@8F@ MORE!!! " + "@04@Û²±°@02@"
+        SendChatPacket 69, s1
+      else
+        SendChatPacket 1, InputLine
+      end if
+    case "FAIRY"
+      if HasFairyFlag then
+        s1 = "@04@°±²Û@02@" + " @0A@" + Player.Name + "@02@ just released " + s2 + " fairy! " + "@04@Û²±°@02@"
+        SendChatPacket 48, s1
+        HasFairyFlag = False
+      else
+        print "@02@You don't have a fairy."
+      end if
+    case else
+      SendChatPacket 1, InputLine
+  end select
+end sub
+
+' Parses tavern chat input (f, gem, horse, /cmds, >direct, GA, X, ?).
+sub ProcessChatCommand(byval InputLine as string)
+  dim s1 as string
+  dim s2 as string
+  dim s3 as string
+  if Mid(InputLine, 1, 1) <> "/" and Mid(InputLine, 1, 1) <> "?" and InputLine <> "" and Ucase(Left(InputLine, 2)) <> "GA" and Ucase(InputLine) <> "X" and Ucase(Left(InputLine, 3)) <> "GEM" and Mid(InputLine, 1, 1) <> ">" and Ucase(Mid(InputLine, 1, 1)) <> "F" and Ucase(Left(InputLine, 5)) <> "HORSE" then
+    HandleChatEmote InputLine
+    exit sub
+  end if
+  if Lcase(Mid(InputLine, 1, 1)) = "f" and Mid(InputLine, 2, 1) = Chr(32) then
+    InputLine = Right(InputLine, Len(InputLine) - 2)
+    ChallengeOrAcceptDuel InputLine
+    exit sub
+  end if
+  if Ucase(Mid(InputLine, 1, 1)) = "G" and Ucase(Mid(InputLine, 2, 1)) = "E" and Ucase(Mid(InputLine, 3, 1)) = "M" and Ucase(Mid(InputLine, 4, 1)) = Chr(32) then
+    InputLine = Right(InputLine, Len(InputLine) - 4)
+    GiveGemToPlayer InputLine
+    exit sub
+  end if
+  if Ucase(Mid(InputLine, 1, 1)) = "H" and Ucase(Mid(InputLine, 2, 1)) = "O" and Ucase(Mid(InputLine, 3, 1)) = "R" and Ucase(Mid(InputLine, 4, 1)) = "S" and Ucase(Mid(InputLine, 5, 1)) = "E" and Mid(InputLine, 6, 1) = Chr(32) then
+    InputLine = Right(InputLine, Len(InputLine) - 6)
+    GiveHorseToPlayer InputLine
+    exit sub
+  end if
+  if Ucase(Mid(InputLine, 1, 1)) = "G" and Ucase(Mid(InputLine, 2, 1)) = "E" and Ucase(Mid(InputLine, 3, 1)) = "M" then
+    s1 = "@04@°±²Û@02@" + " @0F@" + Player.Name + " @02@tosses a gem around! " + "@04@Û²±°@02@"
+    SendChatPacket 69, s1
+    exit sub
+  end if
+  if Ucase(Mid(InputLine, 1, 1)) = "H" and Ucase(Mid(InputLine, 2, 1)) = "O" and Ucase(Mid(InputLine, 3, 1)) = "R" and Ucase(Mid(InputLine, 4, 1)) = "S" and Ucase(Mid(InputLine, 5, 1)) = "E" then
+    if Player.HasHorse then
+      s2 = "@04@°±²Û@02@" + " @0F@" + Player.Name + " thinks about their horse@02@. " + "@04@Û²±°@02@"
+    else
+      s2 = "@04@°±²Û@02@" + " @0F@" + Player.Name + " wishes they had a horse@02@. " + "@04@Û²±°@02@"
+    end if
+    SendChatPacket 69, s2
+    exit sub
+  end if
+  if Mid(InputLine, 1, 1) = "/" then
+    do while Len(InputLine) > 1 and Mid(InputLine, 2, 1) = " "
+      InputLine = Mid(InputLine, 1, 1) + Mid(InputLine, 3)
+    loop
+  end if
+  if Mid(InputLine, 1, 1) = ">" then
+    do while Len(InputLine) > 1 and Mid(InputLine, 2, 1) = " "
+      InputLine = Mid(InputLine, 1, 1) + Mid(InputLine, 3)
+    loop
+    goto HandleDirectCmd
+  end if
+  if Instr(InputLine, " ") > 0 then
+    s3 = Trim(Mid(InputLine, Instr(InputLine, " ")))
+  end if
+  if InputLine = "?" or Ucase(InputLine) = "HELP" then
+    ShowChatHelp
+    exit sub
+  end if
+  if Ucase(Left(InputLine, 1)) = "X" then
+    ExitChat = True
+    exit sub
+  end if
+  if Ucase(Left(InputLine, 2)) = "GA" then
+    SendGenericAction s3
+    exit sub
+  end if
+  if Mid(InputLine, 1, 1) = "/" then
+    select case Ucase(ExtractWord(InputLine, 1))
+      case "/Q", "/QUIT", "/E", "/EXIT", "/X"
+        ExitChat = True
+      case "/C"
+        ShowColorHelp
+      case "/W", "/WHO"
+        Run "Who is online", "N"
+      case "/?", "/H", "/HELP"
+        ShowChatHelp
+      case "/S"
+        ASHOWPEOPLEON
+        print
+      case "/P"
+        PageUserByName s3
+      case "/I"
+        ShowExtraInformation
+      case "/V"
+        AVIEWSTATS
+      case "/G"
+        ShowPageResult s3
+      case else
+        WhisperToPlayer Mid(InputLine, 2)
+        exit sub
+      HandleDirectCmd:
+        DirectMessageToPlayer Mid(InputLine, 2)
+    end select
+  elseif InputLine <> "" then
+    HandleChatEmote InputLine
+  else
+    print "@0A@"; Chr(219); " @05@Jabbering with the Locals @0A@"; Chr(219); " @0F@/?@0A@ for help @02@(@0A@TimeLeft@02@:@0F@ @TIMELEFT@@02@)"
+    ShowWhoIsInBar
+    print
+  end if
+end sub
+
+' Resolves the target player for >name text and sends a directed message.
+sub DirectMessageToPlayer(byval CmdArgs as string)
+  dim n1 as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim s4 as string
+  n1 = 0
+  n3 = -1
+  do
+    n2 = n3
+    Inc n1
+    s4 = FirstWords(n1, CmdArgs)
+    if FirstWords(n1 - 1, CmdArgs) = s4 then
+      exit do
+    end if
+    n3 = FindPlayerInBar(s4, False)
+  loop until n3 = -1
+  select case n2
+    case -2
+      dim s6 as string
+      dim s7 as string
+      s6 = FirstWords(n1 - 1, CmdArgs)
+      print "@02@The name @0F@"; Chr(34); s6; Chr(34); "@02@ matches more than one player."
+    case -1
+      s6 = FirstWords(1, CmdArgs)
+      print "@02@There is no player by the name of "; Chr(34); s6; "@02@"; Chr(34); " in chat at this time."
+    case else
+      s7 = ChatRoster(n2).Sender
+      SendDirectedMsg ChatRoster(n2).ConnId, Mid(CmdArgs, WordPosition(CmdArgs, n1)), s7
+      s6 = ChatRoster(n2).Sender
+      print "@0A@-@02@ Directed to @0F@"; s6; " @0A@-@02@"
+  end select
+end sub
+
+' Handles f <name> to issue a duel challenge or accept a pending one.
+sub ChallengeOrAcceptDuel(byval TargetArgs as string)
+  dim n1 as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim s4 as string
+  n1 = 0
+  n3 = -1
+  do
+    n2 = n3
+    Inc n1
+    s4 = FirstWords(n1, TargetArgs)
+    if FirstWords(n1 - 1, TargetArgs) = s4 then
+      exit do
+    end if
+    n3 = FindPlayerInBar(s4, False)
+  loop until n3 = -1
+  select case n2
+    case -2
+      dim s6 as string
+      dim s7 as string
+      dim s8 as string
+      dim n9 as integer
+      dim s10 as string
+      dim s11 as string
+      s6 = FirstWords(n1 - 1, TargetArgs)
+      print "@02@The name @0F@"; Chr(34); s6; Chr(34); "@02@ matches more than one player."
+    case -1
+      s6 = FirstWords(1, TargetArgs)
+      print "@02@There is no player by the name of "; Chr(34); s6; "@02@"; Chr(34); " in chat at this time."
+    case else
+      s7 = ChatRoster(n2).Sender
+      s6 = ChatRoster(n2).Sender
+      if ChatRoster(n2).StatusTag = 0 then
+        s8 = "@04@°±²Û@02@" + " @0F@" + Player.Name + "@02@ would kill @0F@" + ChatRoster(n2).Sender + "@02@ if they weren't already dead " + "@04@Û²±°@02@"
+        SendChatPacket 69, s8
+        exit sub
+      end if
+      if Player.IsDead then
+        s8 = "@04@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ wishes they could kill @0F@" + ChatRoster(n2).Sender + " " + "@04@Û²±°@02@"
+        SendChatPacket 69, s8
+        exit sub
+      end if
+      Delay 0.3
+      do while ReadChannel(0, ChanMsg)
+        ChannelEvent(ChanMsg)
+      loop
+      n9 = 0
+      do
+        Inc n9
+        if PendingChallenges(n9) = ChatRoster(n2).ConnId then
+          close
+          OpenUserFile
+          get #3, ChatRoster(n2).PlayerRec, OtherPlayer
+          close
+          if OtherPlayer.HasFairy or OtherPlayer.IsDead then
+            print "@02@  That warrior is currently busy..."
+            close
+            exit sub
+          end if
+          close
+          s10 = "@04@°±²Û@02@" + " @0F@" + Player.Name + "@02@ accepts @0F@" + ChatRoster(n2).Sender + "@02@'s challenge! " + "@04@Û²±°@02@"
+          SendChatPacket 69, s10
+          close
+          Player.HasFairy = True
+          SavePlayer
+          close
+          SendDuelEvent ChatRoster(n2).ConnId, Mid(TargetArgs, WordPosition(TargetArgs, n1)), 125
+          SendChatPacket 3, "*IM OUTTA HERE*"
+          PendingChallenges(n9) = 0
+          s11 = ExpandDisplayMacros(ChatRoster(n2).Sender, 0)
+          OnlineDuel s11, 2
+          goto ChallengeDone
+        end if
+      loop until n9 = 50
+      SendDuelEvent ChatRoster(n2).ConnId, Mid(TargetArgs, WordPosition(TargetArgs, n1)), 122
+  end select
+ChallengeDone:
+catch ERR_ARRAYSUBSCRIPT
+  print "@02@  That warrior is currently busy...try later"
+  close
+  exit sub
+end sub
+
+' Handles gem <name> to toss a gem to another player in the tavern.
+sub GiveGemToPlayer(byval TargetArgs as string)
+  dim n1 as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim s4 as string
+  n1 = 0
+  n3 = -1
+  do
+    n2 = n3
+    Inc n1
+    s4 = FirstWords(n1, TargetArgs)
+    if FirstWords(n1 - 1, TargetArgs) = s4 then
+      exit do
+    end if
+    n3 = FindPlayerInBar(s4, False)
+  loop until n3 = -1
+  select case n2
+    case -2
+      dim s6 as string
+      dim s7 as string
+      dim s8 as string
+      s6 = FirstWords(n1 - 1, TargetArgs)
+      print "@02@The name @0F@"; Chr(34); s6; Chr(34); "@02@ matches more than one player."
+    case -1
+      s6 = FirstWords(1, TargetArgs)
+      print "@02@There is no player by the name of "; Chr(34); s6; "@02@"; Chr(34); " in chat at this time."
+    case else
+      s7 = ChatRoster(n2).Sender
+      s6 = ChatRoster(n2).Sender
+      if Player.Gems >= 1 then
+        Dec Player.Gems
+        SavePlayer
+        s7 = "@04@°±²Û@02@" + "@0F@ " + Player.Name + " @02@tosses a gem to @0A@" + ChatRoster(n2).Sender + "@02@ " + "@04@Û²±°@02@"
+        SendDuelEvent ChatRoster(n2).ConnId, s7, 49
+      else
+        s8 = "@04@°±²Û@02@" + " @0F@" + Player.Name + " @02@tosses a gem around! " + "@04@Û²±°@02@"
+        SendChatPacket 69, s8
+      end if
+      print
+  end select
+end sub
+
+' Handles horse <name> to gift a horse to another player in the tavern.
+sub GiveHorseToPlayer(byval TargetArgs as string)
+  dim n1 as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim s4 as string
+  n1 = 0
+  n3 = -1
+  do
+    n2 = n3
+    Inc n1
+    s4 = FirstWords(n1, TargetArgs)
+    if FirstWords(n1 - 1, TargetArgs) = s4 then
+      exit do
+    end if
+    n3 = FindPlayerInBar(s4, False)
+  loop until n3 = -1
+  select case n2
+    case -2
+      dim s6 as string
+      dim s7 as string
+      dim s8 as string
+      s6 = FirstWords(n1 - 1, TargetArgs)
+      print "@02@The name @0F@"; Chr(34); s6; Chr(34); "@02@ matches more than one player."
+    case -1
+      s6 = FirstWords(1, TargetArgs)
+      print "@02@There is no player by the name of "; Chr(34); s6; "@02@"; Chr(34); " in chat at this time."
+    case else
+      s7 = ChatRoster(n2).Sender
+      s6 = ChatRoster(n2).Sender
+      close
+      OpenUserFile
+      get #3, ChatRoster(n2).PlayerRec, OtherPlayer
+      close
+      if OtherPlayer.HasHorse then
+        print "@0A@  " + OtherPlayer.Name + "@02@ already has a horse!"
+        exit sub
+      end if
+      if Player.HasHorse then
+        Player.HasHorse = False
+        SavePlayer
+        s7 = "@04@°±²Û@02@" + "@0F@ " + Player.Name + " @02@gives their horse to @0A@" + ChatRoster(n2).Sender + "! " + "@04@Û²±°@02@"
+        SendDuelEvent ChatRoster(n2).ConnId, s7, 47
+      else
+        s8 = "@04@°±²Û@02@" + " @0F@" + Player.Name + " @02@wishes they had a horse. " + "@04@Û²±°@02@"
+        SendChatPacket 69, s8
+      end if
+      print
+  end select
+end sub
+
+' Adds or cancels an incoming duel challenge in PendingChallenges.
+sub ToggleIncomingChallenge(byval ChallengerName as string)
+  dim n1 as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim s4 as string
+  n1 = 0
+  n3 = -1
+  do
+    n2 = n3
+    Inc n1
+    s4 = FirstWords(n1, ChallengerName)
+    if FirstWords(n1 - 1, ChallengerName) = s4 then
+      exit do
+    end if
+    n3 = FindPlayerInBar(s4, False)
+  loop until n3 = -1
+  select case n2
+    case -2
+      dim s6 as string
+      dim s7 as string
+      dim n8 as integer
+      dim s9 as string
+      s6 = FirstWords(n1 - 1, ChallengerName)
+      print "@02@The name @0F@"; Chr(34); s6; Chr(34); "@02@ matches more than one player."
+    case -1
+      s6 = FirstWords(1, ChallengerName)
+      print "@02@There is no player by the name of "; Chr(34); s6; "@02@"; Chr(34); " in chat at this time."
+    case else
+      s7 = ChatRoster(n2).Sender
+      s6 = ChatRoster(n2).Sender
+      n8 = 0
+      do
+        Inc n8
+        if PendingChallenges(n8) = ChatRoster(n2).ConnId then
+          s9 = "@04@°±²Û@02@" + " @0F@" + ChatRoster(n2).Sender + "@02@ take's back the challenge to @0F@" + Player.Name + " " + "@04@Û²±°@02@"
+          SendChatPacket 69, s9
+          PendingChallenges(n8) = 0
+          exit do
+        end if
+        if PendingChallenges(n8) = 0 then
+          PendingChallenges(n8) = ChatRoster(n2).ConnId
+          s9 = "@04@°±²Û@02@" + " @0F@" + ChatRoster(n2).Sender + "@02@ challenges @0F@" + Player.Name + "@02@ to a duel! " + "@04@Û²±°@02@"
+          SendChatPacket 69, s9
+          exit do
+        end if
+      loop until n8 = 50
+  end select
+end sub
+
+' Looks up a player in ChatRoster by exact or unique prefix match.
+function FindPlayerInBar(byval SearchName as string, byval ExactOnly as boolean) as short
+  dim n2 as integer
+  dim s3 as string
+  dim n4 as integer
+  dim s5 as string
+  FindPlayerInBar = -1
+  SearchName = Ucase(SearchName)
+  for n2 = 0 to high(ChatRoster)
+    s3 = ExpandDisplayMacros(ChatRoster(n2).Sender, 0)
+    if SearchName = Ucase(ExpandDisplayMacros(s3, 0)) then
+      FindPlayerInBar = n2
+      exit function
+    end if
+  next
+  n4 = -1
+  for n2 = 0 to high(ChatRoster)
+    s5 = ExpandDisplayMacros(ChatRoster(n2).Sender, 0)
+    if SearchName = Ucase(Left(ExpandDisplayMacros(s5, 0), Len(SearchName))) then
+      if n4 >= 0 then
+        FindPlayerInBar = -2
+        exit function
+      end if
+      n4 = n2
+    end if
+  next
+  FindPlayerInBar = n4
+end function
+
+' Displays current time, date, time left, and day of week (/I).
+sub ShowExtraInformation
+  print
+  print "@0F@    Extra Information"
+  print "@02@-=-=-=-=-=-=-=-=-=-=-=-=-"
+  print "@02@ Time@07@:@0F@ @TIME@"
+  print "@02@ Date@07@:@0F@ @DATE@"
+  print "@02@ TimeLeft@07@:@0F@ @TIMELEFT@"
+  print "@02@ DayOfWeek@07@:@0F@ @DAYOFWEEK@"
+  print "@02@ Time On@07@:@0F@ @TIMEON@"
+  print
+end sub
+
+' Lists all other warriors currently present in tavern chat.
+sub ShowWhoIsInBar
+  dim n1 as integer
+  dim n2 as integer
+  dim s3 as string
+  dim n4 as integer
+  n1 = 0
+  for n2 = 0 to high(ChatRoster)
+    if ChatRoster(n2).PlayerRec <> Player.RecordNumber then
+      Inc n1
+    end if
+  next
+  if n1 = 0 then
+    print "@02@Seems like the bar isnt that busy.."
+    exit sub
+  end if
+  s3 = ""
+  n4 = 0
+  for n2 = 0 to high(ChatRoster)
+    if ChatRoster(n2).PlayerRec <> Player.RecordNumber then
+      Inc n4
+      if n1 = 1 then
+        print "@02@You look around and see only@0A@ "; ChatRoster(n2).Sender
+        exit sub
+      end if
+      if n4 > 1 then
+        if n4 < n1 then
+          s3 = s3 + ", "
+        elseif n1 = 2 then
+          s3 = s3 + "@02@ and@0A@ "
+        else
+          s3 = s3 + "@02@, and@0A@ "
+        end if
+      end if
+      s3 = s3 + ChatRoster(n2).Sender
+    end if
+  next
+  s3 = s3 + "@02@."
+  print "@02@As you look around, you see @0A@" + s3
+end sub
+
+' Adds a player to ChatRoster or updates their activity code.
+sub SetChatActivity(byval ConnId as integer, byval PlayerName as string, byval Activity as integer, RecNum as integer, StatusTag as integer)
+  dim n1 as integer
+  dim rec53 as TChatMember
+  for n1 = 0 to high(ChatRoster)
+    if ChatRoster(n1).ConnId = ConnId then
+      ChatRoster(n1).Activity = Activity
+      exit sub
+    end if
+  next
+  rec53.Sender = PlayerName
+  rec53.ConnId = ConnId
+  rec53.PlayerRec = RecNum
+  rec53.Activity = Activity
+  rec53.StatusTag = StatusTag
+  rec53.StatusText = "Jabbering with da locals!"
+  redim ChatRoster(high(ChatRoster) + 1)
+  ChatRoster(high(ChatRoster)) = rec53
+end sub
+
+' Removes a departed player from ChatRoster by index.
+sub RemoveChatMember(byval RosterIdx as integer)
+  dim n1 as integer
+  for n1 = RosterIdx to high(ChatRoster) - 1
+    ChatRoster(n1) = ChatRoster(n1 + 1)
+  next
+  redim ChatRoster(high(ChatRoster) - 1)
+end sub
+
+' Returns the ChatRoster index for a given Wildcat! connection ID.
+function FindChatMemberById(byval ConnId as integer) as short
+  dim n2 as integer
+  FindChatMemberById = -1
+  for n2 = 0 to high(ChatRoster)
+    if ChatRoster(n2).ConnId = ConnId then
+      FindChatMemberById = n2
+      exit for
+    end if
+  next
+end function
+
+' Displays the tavern chat command reference screen (/?).
+sub ShowChatHelp
+  print
+  print "@02@  -=@0F@Legend of the Red Dragon Chat Help@02@=-"
+  print
+  print "@02@  It is currently @0F@@TIME@@02@!"
+  print
+  print "@0A@  /?@02@  This Help Screen"
+  print "@0A@  GA@02@  Generic Action @05@<@0A@GA kicks Sysop@05@>"
+  print "@0A@  /Q@02@  Quit @05@<@0A@or x@05@>"
+  print "@0A@  /W@02@  Who's Online"
+  print "@0A@  /S@02@  Show People in the realm now"
+  print "@0A@  /C@02@  Color Help "
+  print "@0A@  /G@02@  Global Page @05@<@0A@/G Hello All!@05@>"
+  print "@0A@  /P@02@  Page to user @05@<@0A@/P <user>@05@>@02@"
+  print "@0A@  /I@02@  Information"
+  print "@0A@  /V@02@  View your stats"
+  print "@0A@  / @02@  whisper. usage@0A@: @0F@/@05@<@0A@user@05@> <@0A@text@05@>@02@"
+  print "@0A@  > @02@  direct a message. usage@0A@: @0F@>@05@<@0A@user@05@> <@0A@text@05@>@02@"
+  print
+  print "@0A@  To fight another player, type @02@""@0F@f <name>@02@""@0A@.@02@"
+end sub
+
+' Displays the LORD backtick color code legend (/C).
+sub ShowColorHelp
+  print
+  print "@02@  -=@0F@Legend of the Red Dragon Color Help@02@=-"
+  print
+  print "@0F@              `@07@1 @08@= @01@Û@0F@  `@07@0@08@ =@0A@Û"
+  print "@0F@              `@07@2 @08@= @02@Û@0F@  `@07@!@08@ =@0B@Û"
+  print "@0F@              `@07@3 @08@= @03@Û@0F@  `@07@@@08@ =@0C@Û"
+  print "@0F@              `@07@4 @08@= @04@Û@0F@  `@07@#@08@ =@0D@Û"
+  print "@0F@              `@07@5 @08@= @05@Û@0F@  `@07@$@08@ =@0E@Û"
+  print "@0F@              `@07@6 @08@= @06@Û                         "
+  print "@0F@              `@07@7 @08@= @07@Û@01@  [@0F@Name@01@] @05@=@07@ Male"
+  print "@0F@              `@07@8 @08@= @08@Û@0D@  [@0F@Name@0D@] @05@=@07@ Female"
+  print "@0F@              `@07@9 @08@= @09@Û@08@  [@0F@Name@08@] @05@=@07@ Dead"
+  print
+end sub
+
+' Broadcasts a chat packet (speech, arrival, leave, emote) on ChatChan.
+sub SendChatPacket(byval MsgType as integer, byval Message as string)
+  dim rec110 as TChatBroadcastPkt
+  dim rec174 as TNodeinfo
+  if Player.Sex = 0 then
+    GenderTag = 1
+  else
+    GenderTag = 2
+  end if
+  if Player.IsDead = True then
+    GenderTag = 0
+  end if
+  rec110.Sender = Player.Name
+  rec110.Text = Message
+  rec110.MsgType = MsgType
+  GetNodeInfo(GetNode, rec174)
+  rec110.ConnId = rec174.ConnectionId
+  rec110.PlayerRec = Player.RecordNumber
+  rec110.ExtraVal = GenderTag
+  WriteChannel(ChatChan, 0, MsgType, rec110, 440)
+end sub
+
+' Generates a randomized tavern arrival message for the player.
+function RandomBarAction as string
+  dim n2 as integer
+  dim s3 as string
+  dim s4 as string
+  dim s5 as string
+  dim s6 as string
+  dim s7 as string
+  if Player.Sex = 0 then
+    s4 = "his"
+    s7 = "some beer"
+    s6 = "showing off his muscles"
+    s5 = "shining his " + Player.Weapon
+  else
+    s4 = "her"
+    s7 = "a glass of wine"
+    s6 = "in some new sexy armour"
+    s5 = "wearing her " + Player.Armour
+  end if
+  n2 = Int(Rnd(1.0) * 8.0)
+  if Player.IsDead then
+    s3 = "@05@<@0A@" + Player.Name + "@02@ walks in followed by an evil stench.. @05@>"
+  else
+    select case n2
+      case 0
+        s3 = "@05@<@0A@" + Player.Name + "@02@ comes over, " + s5 + "@05@>"
+      case 1
+        s3 = "@05@<@0A@" + Player.Name + "@02@ walks " + s4 + " looming body to a chair@05@>"
+      case 2
+        s3 = "@05@<@0A@" + Player.Name + "@02@ sits at the bar with a thud@05@>"
+      case 3
+        s3 = "@05@<@0A@" + Player.Name + "@02@ stomps in@05@>"
+      case 4
+        s3 = "@05@<@0A@" + Player.Name + "@02@ finds " + s4 + " way to a stool@05@>"
+      case 5
+        s3 = "@05@<@0A@" + Player.Name + "@02@ walks over..@05@>"
+      case 6
+        s3 = "@05@<@0A@" + Player.Name + "@02@ grabs " + s7 + "!@05@>"
+      case 7
+        s3 = "@05@<@0A@" + Player.Name + "@02@ walks over, " + s6 + "@05@>"
+      case else
+        s3 = "@05@<@0A@" + Player.Name + "@02@ walks over, " + s6 + "@05@>"
+    end select
+  end if
+  RandomBarAction = s3
+end function
+
+' Resolves the target player for /name text and sends a private whisper.
+sub WhisperToPlayer(byval CmdArgs as string)
+  dim n1 as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim s4 as string
+  n1 = 0
+  n3 = -1
+  CmdArgs = ExpandDisplayMacros(CmdArgs, 0)
+  do
+    n2 = n3
+    Inc n1
+    s4 = FirstWords(n1, CmdArgs)
+    if FirstWords(n1 - 1, CmdArgs) = s4 then
+      exit do
+    end if
+    n3 = FindPlayerInBar(s4, False)
+  loop until n3 = -1
+  select case n2
+    case -2
+      dim s6 as string
+      dim s7 as string
+      s6 = FirstWords(n1 - 1, CmdArgs)
+      print "@02@The name @0F@"; Chr(34); s6; Chr(34); "@02@ matches more than one player."
+    case -1
+      s6 = FirstWords(1, CmdArgs)
+      print "@02@There is no player by the name of "; Chr(34); s6; "@02@"; Chr(34); " in chat at this time."
+    case else
+      s7 = Mid(CmdArgs, WordPosition(CmdArgs, n1))
+      if DisplayLength(s7) < 2 then
+        print "@05@[@0F@Too Short@05@]@02@"
+      else
+        SendWhisper ChatRoster(n2).ConnId, Mid(CmdArgs, WordPosition(CmdArgs, n1))
+        s6 = ChatRoster(n2).Sender
+        print "@0A@-@02@Sending to @0F@"; s6; " @02@only@0A@-@02@"
+      end if
+  end select
+end sub
+
+' Writes a HANGUP.<node> marker file when carrier is lost.
+sub HangupDetected
+  dim s1 as string
+  s1 = LordPath + "Hangup." + Str(GetNode)
+  open s1 for output as #8
+  print #8, "HANGUP DETECTED"
+  close
+end sub
+
+' Dispatches incoming packets from System.Page, LordPageChan, and ChatChan.
+function ChannelEvent(Msg as TChannelmessage) as integer
+  dim rec65 as TNodeinfo
+  GetNodeInfo(GetNode, rec65)
+  ChannelEvent = 0
+  select case Msg.Channel
+    case SysPageChan
+      if Msg.UserData = 0 then
+        dim rec67 as TSysPageIn absolute Msg.Data
+        dim n68 as integer
+        print
+        print Chr(7)
+        SubText(1) = rec67.Sender
+        print GetPrompt("PageFrom")
+        for n68 = 1 to 3
+          if rec67.Lines(n68) <> "" then
+            print rec67.Lines(n68)
+          end if
+        next
+        print
+      end if
+    case LordPageChan
+      dim rec69 as TNodePageIn absolute Msg.Data
+      dim rec70 as TDuelEventIn absolute Msg.Data
+      n68 = FindChatMemberById(Msg.SenderId)
+      select case rec69.MsgType
+        case 1
+          if rec69.ConnId <> rec65.ConnectionId then
+            print Chr(13);
+            print "@0F@ **@0A@"; Trim(rec69.Message); "@0F@  **"
+            ChannelEvent = 13
+          end if
+          exit function
+        case 6
+          if rec69.ConnId <> rec65.ConnectionId then
+            print
+            print "@02@  You feel light headed, come back in 2 minutes."
+            Player.OnNow = False
+            Player.HasFairy = False
+            SavePlayer
+            CloseChannel(LordPageChan)
+            end
+            ChannelEvent = 13
+          end if
+          exit function
+        case 3
+          if rec69.ConnId <> rec65.ConnectionId then
+            print Chr(13);
+            print "@02@ Global Page from @0F@"; rec69.Sender; "@05@:@0F@ "; rec69.Message
+            ChannelEvent = 13
+          end if
+          exit function
+        case 1
+          if rec70.ConnId <> rec65.ConnectionId then
+            print Chr(13);
+            print "@0F@ **@0A@ " + rec70.Text + "@0F@ **"
+            ChannelEvent = 13
+          end if
+          exit function
+      end select
+      select case rec70.MsgType
+        case 4
+          dim s73 as string
+          dim s74 as string
+          dim s75 as string
+          dim n76 as integer
+          dim s77 as string
+          ChannelEvent = 32
+        case 122
+          s73 = ExpandDisplayMacros(rec70.Sender, 0)
+          ToggleIncomingChallenge s73
+        case 125
+          s73 = ExpandDisplayMacros(rec70.Sender, 0)
+          close
+          Player.HasFairy = True
+          SavePlayer
+          close
+          SendChatPacket 3, "*IM OUTTA HERE*"
+          OnlineDuel s73, 1
+        case 130
+          ChannelEvent = 130
+        case 48
+          print Chr(13);
+          print rec70.Text
+          if Player.HitPoints < Player.MaxHitPoints then
+            Player.HitPoints = Player.MaxHitPoints
+          end if
+        case 47
+          print Chr(13);
+          s74 = rec70.Text
+          Player.HasHorse = True
+          SendChatPacket 69, s74
+        case 49
+          print Chr(13);
+          s75 = rec70.Text
+          Player.Gems = Player.Gems + 1
+          SendChatPacket 69, s75
+        case 135
+          print
+          print "@0F@  "; rec70.Sender; "@02@ has run away, this fight is over."
+          print
+          DuelBroadcastMsg = "@09@°±²Û@02@" + "@0F@ " + rec70.Sender + "@02@ ran away from @0F@" + Player.Name + " " + "@09@Û²±°@02@"
+          SendChatPacket 69, DuelBroadcastMsg
+          ChannelEvent = 135
+        case 140
+          IncomingDamage = Val(rec70.Text)
+          n76 = IncomingDamage
+          if n76 > 0 then
+            DuelBroadcastMsg = "@09@°±²Û@02@" + "@0F@ " + rec70.Sender + "@02@ hits @0F@" + Player.Name + "@02@ for @04@" + rec70.Text + "@02@ damage! @0F@" + "@09@Û²±°@02@"
+          else
+            DuelBroadcastMsg = "@09@°±²Û@02@" + "@0F@ " + rec70.Sender + "@02@ misses @0F@" + Player.Name + "@02@ completely! @0F@" + "@09@Û²±°@02@"
+          end if
+          SendChatPacket 69, DuelBroadcastMsg
+          ChannelEvent = 140
+        case 145
+          print
+          print "@0F@  "; rec70.Sender; "@02@ yells, @0A@"; Chr(34); rec70.Text; Chr(34); "@02@."
+          DuelBroadcastMsg = "@09@°±²Û@02@" + "@0F@ " + rec70.Sender + "@02@ yells, @0A@" + Chr(34) + rec70.Text + Chr(34) + "@02@ at @0F@" + Player.Name + "." + "@09@Û²±°@02@"
+          SendChatPacket 69, DuelBroadcastMsg
+          ChannelEvent = 145
+        case 148
+          IncomingDamage = rec70.ExtraVal
+          n76 = IncomingDamage
+          if n76 > 0 then
+            DuelBroadcastMsg = rec70.Text + "@02@ for @0F@" + Str(n76) + "@02@ damage! " + "@09@Û²±°@02@"
+            s77 = rec70.Sender + "@02@ for @0F@" + Str(n76) + "@02@ damage!"
+          else
+            DuelBroadcastMsg = rec70.Text + "@02@ for @0F@NO@02@ damage! " + "@09@Û²±°@02@"
+            s77 = rec70.Sender + "@02@ for @0F@NO@02@ damage!"
+          end if
+          print
+          print s77
+          print
+          SendChatPacket 69, DuelBroadcastMsg
+          ChannelEvent = 148
+        case 146
+          print
+          print "@0F@  "; OtherPlayer.Name; "@02@ casts @0E@LIGHTSHIELD@02@!"
+          PageChanName = "@09@°±²Û@02@" + "@0F@ " + OtherPlayer.Name + "@02@ casts @0E@LIGHTSHIELD@02@! " + "@09@Û²±°@02@"
+          SendChatPacket 69, PageChanName
+          OpponentShieldUp = True
+          ChannelEvent = 145
+        case 147
+          print
+          print "@0F@  "; OtherPlayer.Name; "@02@ casts @0B@MINDHEAL@02@!"
+          OtherPlayer.HitPoints = OtherPlayer.MaxHitPoints
+          PageChanName = "@09@°±²Û@02@" + "@0F@ " + OtherPlayer.Name + "@02@ casts @0B@MINDHEAL@02@! " + "@09@Û²±°@02@"
+          SendChatPacket 69, PageChanName
+          ChannelEvent = 145
+        case 180
+          print
+          print "@0F@  "; OtherPlayer.Name; "@0C@ Dropped Carrier!@02@"
+          print
+          PageChanName = "@09@°±²Û@02@" + "@0F@ " + OtherPlayer.Name + "@04@ Dropped Carrier!@02@ " + "@09@Û²±°@02@"
+          SendChatPacket 69, PageChanName
+          ChannelEvent = 180
+        case 3
+          dim rec78 as TGlobalPageIn absolute Msg.Data
+          if rec78.ConnId <> rec65.ConnectionId then
+            print Chr(13);
+            print "@02@ Global Page from @0F@"; rec78.Sender; "@05@:@0F@ "; rec78.Message
+            ChannelEvent = 13
+          end if
+        case -1
+          if n68 >= 0 then
+            SubText(1) = ChatRoster(n68).Sender
+            print Chr(13); "@0F@"; ChatRoster(n68).Sender; "@02@ is wasted! (dropped carrier)"
+          end if
+          RemoveChatMember n68
+      end select
+    case ChatChan
+      dim rec79 as TChatPacketIn absolute Msg.Data
+      select case rec79.MsgType
+        case 1
+          if rec79.ExtraVal = 1 then
+            NameColor = "@01@"
+          end if
+          if rec79.ExtraVal = 2 then
+            NameColor = "@0D@"
+          end if
+          if rec79.ExtraVal = 0 then
+            NameColor = "@08@"
+          end if
+          print Chr(13);
+          if rec79.ExtraVal <> 5 then
+            print NameColor; Chr(219); "@0A@ "; rec79.Sender; NameColor; " "; Chr(219); "@07@ "; rec79.Text
+          else
+            print "@0F@(@0A@"; rec79.Sender; "@0F@)@07@ "; rec79.Text
+          end if
+          ChannelEvent = 0
+        case 71
+          if rec79.ExtraVal = 1 then
+            NameColor = "@01@"
+          end if
+          if rec79.ExtraVal = 2 then
+            NameColor = "@0D@"
+          end if
+          if rec79.ExtraVal = 0 then
+            NameColor = "@08@"
+          end if
+          print Chr(13);
+          if Ucase(rec79.TargetName) = Ucase(Player.Name) then
+            print NameColor; Chr(219); "@0A@ "; rec79.Sender; "@02@ (@0A@to @0F@You@02@)"; NameColor; " "; Chr(219); "@07@ "; rec79.Text
+          else
+            print NameColor; Chr(219); "@0A@ "; rec79.Sender; "@02@ (@0A@to "; rec79.TargetName; "@02@)"; NameColor; " "; Chr(219); "@07@ "; rec79.Text
+          end if
+          ChannelEvent = 0
+        case 2
+          print Chr(13);
+          if rec79.ConnId <> rec65.ConnectionId then
+            print rec79.Text
+          end if
+        case 69
+          print Chr(13);
+          print rec79.Text
+        case 3
+          n68 = FindChatMemberById(Msg.SenderId)
+          if n68 >= 0 then
+            RemoveChatMember n68
+          end if
+        case 5
+          if rec79.ConnId <> rec65.ConnectionId then
+            SetChatActivity Msg.SenderId, rec79.Sender, 0, rec79.PlayerRec, rec79.ExtraVal
+            SendChatPacket 4, "Hehe Im Here!"
+          end if
+        case 4
+          if rec79.ConnId <> rec65.ConnectionId then
+            SetChatActivity Msg.SenderId, rec79.Sender, 0, rec79.PlayerRec, rec79.ExtraVal
+          end if
+      end select
+  end select
+end function
+
+
+' =============================================================================
+' Live Online Player-vs-Player Duels
+' =============================================================================
+
+' Waits for duel input while processing live combat packets from the opponent.
+function GetKeyBattle as string
+  dim n2 as integer
+  dim n3 as integer
+  dim n4 as integer
+  dim flag5 as boolean
+  dim n6 as integer
+  n2 = 0
+  flag5 = False
+  flag5 = False
+WaitBattleKey:
+  n3 = 0
+  do
+    if flag5 = True then
+      print
+      print LastPrompt;
+      flag5 = False
+    end if
+    n3 = ReadKey(100)
+    Inc n2
+    n6 = GETMINUTESREMAINING
+    if n6 <= 3 then
+      print
+      print "@04@ **@0F@ TIME LEFT RUNNING LOW! COME BACK TOMORROW!@04@ **"
+      GetKeyBattle = "**RUN**"
+      print
+      Delay 1.0
+      close
+      Player.OnNow = False
+      Player.HasFairy = False
+      SavePlayer
+      CloseChannel(LordPageChan)
+      CloseChannel(ChatChan)
+      end
+    end if
+    if ReadChannel(ChatChan, ChanMsg) then
+    end if
+    if ReadChannel(LordPageChan, ChanMsg) then
+      n4 = ChannelEvent(ChanMsg)
+      if n4 <> 0 then
+        if n4 = 135 then
+          n3 = 900
+        end if
+        if n4 = 130 then
+          n3 = 800
+        end if
+        if n4 = 140 then
+          GetKeyBattle = "**HIT" + Str(IncomingDamage)
+          exit function
+        end if
+        if n4 = 180 then
+          GetKeyBattle = "**DROP**"
+          exit function
+        end if
+        if n4 = 148 then
+          GetKeyBattle = "!!HIT" + Str(IncomingDamage)
+          exit function
+        end if
+        flag5 = True
+      end if
+    end if
+  loop until n3 <> 0
+  if Ucase(Chr(n3)) = "-" then
+    GlobalCommandHelp
+    flag5 = True
+    goto WaitBattleKey
+  end if
+  if Ucase(Chr(n3)) = "#" then
+    ShowWhoOnline
+    flag5 = True
+    goto WaitBattleKey
+  end if
+  if n3 = 900 then
+    goto BattleRanAway
+  end if
+  if n3 = 800 then
+    GetKeyBattle = "**TURN**"
+  else
+    GetKeyBattle = Ucase(Chr(n3))
+    exit function
+  BattleRanAway:
+    GetKeyBattle = "**RUN**"
+  end if
+end function
+
+' Broadcasts a free-form generic action (GA <text>) to the tavern.
+sub SendGenericAction(ActionText as string)
+  dim s1 as string
+  ActionText = NOAT(ActionText)
+  ActionText = LORDTOAT(ActionText)
+  s1 = "@0F@" + Player.Name + "@02@ " + ActionText
+  SendChatPacket 2, s1
+  print "@05@[@0F@";
+  print s1;
+  print "@05@]"
+end sub
+
+' Executes a Mystical combat spell during an online duel and returns damage.
+function CastBattleSpell(byval SpellNum as integer) as integer
+  dim n2 as integer
+  dim n3 as integer
+  print
+  print
+  SubText(1) = Chr(34)
+  SubText(2) = Player.Weapon
+  select case SpellNum
+    case 3
+      print "@02@  You cast@0A@ HEATWAVE@02@ on @0F@"; OtherPlayer.Name; "@02@!"
+      n2 = GETATTACK
+      if PlayerCritHit then
+        n2 = GETATTACK
+      end if
+      n3 = n2 * 3
+      Player.MysticUses = Player.MysticUses - 8
+      CastBattleSpell = n3
+    case 5
+      print "@02@  You cast@0A@ SHATTER@02@ on @0F@"; OtherPlayer.Name; "@02@!"
+      n2 = GETATTACK
+      if PlayerCritHit then
+        n2 = GETATTACK
+      end if
+      n3 = n2 * 4
+      Player.MysticUses = Player.MysticUses - 16
+      CastBattleSpell = n3
+    case 4
+      print "@02@  You cast@0A@ LIGHTSHIELD@02@... You feel protected!"
+      Player.MysticUses = Player.MysticUses - 12
+      CastBattleSpell = n3
+      SendDuelEvent DuelTargetConnId, TempStr, 146
+    case 6
+      print "@02@  You cast @0A@MINDHEAL@02@.  You feel better."
+      Player.MysticUses = Player.MysticUses - 20
+      Player.HitPoints = Player.MaxHitPoints
+      CastBattleSpell = 0
+      SendDuelEvent DuelTargetConnId, TempStr, 147
+    case 1
+      print "@02@  You cast@0A@ PINCH REAL HARD@02@ on @0F@"; OtherPlayer.Name; "@02@!"
+      n2 = GETATTACK
+      if PlayerCritHit then
+        n2 = GETATTACK
+      end if
+      n3 = Int(n2 * 2)
+      Player.MysticUses = Player.MysticUses - 1
+      CastBattleSpell = n3
+    case 2
+      print
+      print
+      print "@02@  You are too drunk to concentrate on a location!"
+      CastBattleSpell = 0
+  end select
+  print
+end function
+
+' Runs a live turn-based player-vs-player duel between two tavern patrons.
+sub OnlineDuel(byval OpponentName as string, byval TurnRole as integer)
+  dim n1 as integer
+  dim n2 as integer
+  dim n3 as integer
+  dim s4 as string
+  PlayerShieldUp = False
+  OpponentShieldUp = False
+  if TurnRole <> 1 and TurnRole <> 2 then
+    TurnRole = 1
+  end if
+  n1 = 0
+  n3 = -1
+  do
+    n2 = n3
+    Inc n1
+    s4 = FirstWords(n1, OpponentName)
+    if FirstWords(n1 - 1, OpponentName) = s4 then
+      exit do
+    end if
+    n3 = FindPlayerInBar(s4, False)
+  loop until n3 = -1
+  select case n2
+    case -2
+      dim s6 as string
+      dim s7 as string
+      dim n8 as integer
+      dim spare11 as integer
+      dim n10 as integer
+      dim spare14 as string*8
+      dim n13 as integer
+      dim spare16 as integer
+      dim flag15 as boolean
+      dim n16 as integer
+      s6 = FirstWords(n1 - 1, OpponentName)
+    case -1
+      s6 = FirstWords(1, OpponentName)
+    case else
+      s7 = ChatRoster(n2).Sender
+      s6 = ChatRoster(n2).Sender
+      n8 = 0
+      n10 = 0
+      DuelTargetConnId = ChatRoster(n2).ConnId
+      ActiveDuelConnId = DuelTargetConnId
+      n13 = ChatRoster(n2).PlayerRec
+      flag15 = False
+      n16 = ChatRoster(n2).PlayerRec
+      IsMyDuelTurn = False
+      DuelActive = True
+      select case TurnRole
+        case 1
+          dim n18 as integer
+          dim n19 as integer
+          dim n20 as integer
+          dim n21 as integer
+          dim n22 as integer
+          dim s23 as string
+          IsMyDuelTurn = True
+          TurnRole = 2
+      end select
+      close
+      SavePlayer
+      close
+      OpenUserFile
+      get #3, n13, OtherPlayer
+      close
+      if OtherPlayer.OnNow = False or OtherPlayer.RecordStatus <> 320 then
+        WriteErrorLog "Error Online Duel #1013"
+        print
+        print "@04@  **@0F@ BIG ERROR! TELL YOUR SYSOP! @04@**"
+        MorePrompt
+        Player.HasFairy = False
+        Player.OnNow = False
+        close
+        SavePlayer
+        close
+        exit sub
+      end if
+      if OtherPlayer.HitPoints < OtherPlayer.MaxHitPoints then
+        OtherPlayer.HitPoints = OtherPlayer.MaxHitPoints
+      end if
+      if Player.HitPoints < Player.MaxHitPoints then
+        Player.HitPoints = Player.MaxHitPoints
+      end if
+      if Player.Level = OtherPlayer.Level then
+        if IsMyDuelTurn then
+          n18 = Int(Rnd(1.0) * 5.0) + 1
+          if n18 > 3 then
+            SendDuelEvent DuelTargetConnId, Mid(OpponentName, WordPosition(OpponentName, n1)), 130
+            IsMyDuelTurn = False
+          end if
+        end if
+      elseif OtherPlayer.Level > Player.Level then
+        IsMyDuelTurn = False
+      else
+        IsMyDuelTurn = True
+      end if
+      Cls
+      print "                             [1mPREPARING FOR BATTLE"
+      print "[32m-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-"
+      print "  [0;32mIt's time to prove yourself, the chanting crowd will get what it wants -"
+      print "  a duel.  Tavern patrons look on with keen interest [1;37m- [0;32myou hope you won't"
+      print "  disappoint them."
+      print
+      print "  [1m""Don't forget you can use skills on people the SAME level or higher in a"
+      print "  bar fight!"" [0;32myelps an old man in the corner."
+      print
+    DuelMainLoop:
+      do
+        n10 = 0
+        print "@02@  Your Hitpoints@0A@:@0F@ "; Player.HitPoints
+        print "@0A@  "; OtherPlayer.Name; "@02@'s Hitpoints@0A@:@0F@ "; OtherPlayer.HitPoints
+        print
+        if IsMyDuelTurn then
+          print "@02@  (@0A@A@02@)ttack @02@"
+        end if
+        print "@02@  (@0A@Y@02@)ell Something @02@"
+        if IsMyDuelTurn then
+          print "@02@  (@0A@R@02@)un For Your Life"
+          print
+          if Player.KnightUses >= 1 then
+            flag15 = True
+            print "@02@  (@0A@D@02@)@0A@eath Knight Attack (@0F@"; Player.KnightUses; "@0A@)"
+          end if
+          if Player.MysticUses >= 1 then
+            flag15 = True
+            print "@02@  (@0A@M@02@)@0A@ystical Skills     (@0F@"; Player.MysticUses; "@0A@)"
+          end if
+          if Player.ThiefUses >= 1 then
+            flag15 = True
+            print "@02@  (@0A@T@02@)@0A@hieving Skills     (@0F@"; Player.ThiefUses; "@0A@)"
+          end if
+          if flag15 = True then
+            print
+          end if
+        end if
+        print
+        LastPrompt = "@02@  >@0F@"
+        print LastPrompt;
+        PageChanName = GetKeyBattle
+        PageChanName = Ucase(PageChanName)
+        if PageChanName <> "**RUN**" and PageChanName <> "**DROP**" and PageChanName <> "**TURN**" and Left(PageChanName, 5) <> "**HIT" and Left(PageChanName, 5) <> "!!HIT" then
+          print PageChanName
+        end if
+        if PageChanName = "**DROP**" then
+          goto DuelCleanup
+        end if
+        if Left(PageChanName, 5) = "**HIT" then
+          n21 = Val(Right(PageChanName, Len(PageChanName) - 5))
+          PageChanName = "**HIT**"
+        end if
+        if Left(PageChanName, 5) = "!!HIT" then
+          n21 = Val(Right(PageChanName, Len(PageChanName) - 5))
+          PageChanName = "!!HIT!!"
+        end if
+        s23 = PageChanName
+        if s23 = "D" then
+          if IsMyDuelTurn then
+            if Player.Level > OtherPlayer.Level then
+              print
+              print "@02@  Your honor stops you from using the more unorthodox methods of"
+              print "@02@  battle."
+              print
+              goto DuelMainLoop
+            end if
+            if Player.KnightUses <= 0 then
+              print
+              print "@02@  You will need rest before you can use those again."
+              print
+              goto DuelMainLoop
+            end if
+            n19 = GETATTACK
+            n19 = n19 * 3
+            Player.KnightUses = Player.KnightUses - 1
+            print
+            print "@0F@  ** ULTRA MOVE **"
+            PageChanName = "@09@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ uses a Death Knight move! " + "@09@Û²±°@02@"
+            SendChatPacket 69, PageChanName
+            PlayerCritHit = False
+            goto ApplyPlayerHit
+          else
+            print
+            print " @02@-@0A@relax@02@-"
+            print
+            goto DuelMainLoop
+          end if
+          exit do
+        end if
+        if s23 = "M" then
+          if IsMyDuelTurn then
+            if Player.Level > OtherPlayer.Level then
+              print
+              print "@02@  Your honor stops you from using the more unorthodox methods of"
+              print "@02@  battle."
+              print
+              goto DuelMainLoop
+            end if
+            if Player.MysticUses <= 0 then
+              print
+              print "@02@  You will need rest before you can use those again."
+              print
+              goto DuelMainLoop
+            end if
+          ShowMysticMenu:
+            print
+            print "@0F@  ** MYSTICAL SKILLS **"
+            print
+            print "@02@  Your mind carefully goes over what you have learned."
+            print
+            if Player.MysticUses >= 1 then
+              print "@05@  (@0D@P@05@)inch Real Hard                 (@0F@1@05@)"
+            end if
+            if Player.MysticUses >= 4 then
+              print "@05@  (@0D@D@05@)isappear                       (@0F@4@05@)"
+            end if
+            if Player.MysticUses >= 8 then
+              print "@05@  (@0D@H@05@)eat Wave                       (@0F@8@05@)"
+            end if
+            if Player.MysticUses >= 12 then
+              print "@05@  (@0D@L@05@)ight Shield                    (@0F@12@05@)"
+            end if
+            if Player.MysticUses >= 16 then
+              print "@05@  (@0D@S@05@)hatter                         (@0F@16@05@)"
+            end if
+            if Player.MysticUses >= 20 then
+              print "@05@  (@0D@M@05@)ind Heal                       (@0F@20@05@)"
+            end if
+            print
+            LastPrompt = "@05@  You Have@0F@ " + Str(Player.MysticUses) + "@05@ Use Points.  Choose.  [@0D@Nothing@05@] : "
+            print LastPrompt;
+            LastKey = GetKeyBattle
+            if LastKey = "**DROP**" then
+              goto DuelCleanup
+            end if
+            if LastKey = "P" then
+              if Player.MysticUses >= 1 then
+                print
+                n19 = CastBattleSpell(1)
+                n10 = 1
+                goto ApplyPlayerHit
+              else
+                goto ShowMysticMenu
+              end if
+            end if
+            if LastKey = "D" then
+              if Player.MysticUses >= 4 then
+                print
+                print "@02@  You are too drunk to concentrate on a location.."
+                print
+                goto DuelMainLoop
+              else
+                goto ShowMysticMenu
+              end if
+            end if
+            if LastKey = "H" then
+              if Player.MysticUses >= 8 then
+                n19 = CastBattleSpell(3)
+                n10 = 3
+                goto ApplyPlayerHit
+              else
+                goto ShowMysticMenu
+              end if
+            end if
+            if LastKey = "L" then
+              if not PlayerShieldUp then
+                if Player.MysticUses >= 12 then
+                  n19 = CastBattleSpell(4)
+                  n10 = 4
+                  PlayerShieldUp = True
+                  goto DuelMainLoop
+                else
+                  goto ShowMysticMenu
+                end if
+              else
+                print
+                print "@0A@  You are still glowing..."
+                print
+                goto ShowMysticMenu
+              end if
+            end if
+            if LastKey = "S" then
+              if Player.MysticUses >= 16 then
+                n19 = CastBattleSpell(5)
+                n10 = 5
+                goto ApplyPlayerHit
+              else
+                goto ShowMysticMenu
+              end if
+            end if
+            if LastKey = "M" then
+              if Player.MysticUses >= 20 then
+                Player.HitPoints = Player.MaxHitPoints
+                n19 = CastBattleSpell(6)
+                n10 = 6
+                goto DuelMainLoop
+              else
+                goto ShowMysticMenu
+              end if
+            end if
+          else
+            print
+            print " @02@-@0A@relax@02@-"
+            print
+            goto DuelMainLoop
+          end if
+          goto ShowMysticMenu
+          exit do
+        end if
+        if s23 = "T" then
+          if IsMyDuelTurn then
+            if Player.Level > OtherPlayer.Level then
+              print
+              print "@02@  Your honor stops you from using the more unorthodox methods of"
+              print "@02@  battle."
+              print
+              goto DuelMainLoop
+            end if
+            if Player.ThiefUses <= 0 then
+              print
+              print "@02@  You will need rest before you can use those again."
+              print
+              goto DuelMainLoop
+            end if
+            n19 = GETATTACK
+            n19 = n19 * 2
+            Player.ThiefUses = Player.ThiefUses - 1
+            PlayerCritHit = False
+            print
+            print "@0F@  ** ULTRA SNEAKY MOVE **"
+            PageChanName = "@09@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ uses a Thieving move! " + "@09@Û²±°@02@"
+            SendChatPacket 69, PageChanName
+            goto ApplyPlayerHit
+          else
+            print
+            print " @02@-@0A@relax@02@-"
+            print
+            goto DuelMainLoop
+          end if
+          exit do
+        end if
+        if s23 = "Q" then
+          print
+          print "@02@  You are in combat!  Try running."
+          goto DuelMainLoop
+          exit do
+        end if
+        if s23 = "A" then
+          if IsMyDuelTurn then
+            n19 = GETATTACK
+          ApplyPlayerHit:
+            n22 = n19
+            if not OpponentShieldUp then
+              n22 = n22 - OtherPlayer.Defense
+            else
+              n22 = Int(n22 / 2.0)
+              n22 = n22 - OtherPlayer.Defense
+            end if
+            if n22 > Player.Strength * 2 then
+              n22 = n22 - Player.Strength
+            end if
+            select case n10
+              case 3
+                TempStr = "@09@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ casts @04@HEATWAVE@02@ at @0F@" + OtherPlayer.Name + "@02@"
+                PageChanName = "@0F@  " + Player.Name + "@02@ casts @04@HEATWAVE@02@"
+                SendDuelSpellEvent DuelTargetConnId, TempStr, 148, PageChanName, n22
+              case 5
+                TempStr = "@09@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ casts @05@SHATTER@02@ at @0F@" + OtherPlayer.Name + "@02@"
+                PageChanName = "@0F@  " + Player.Name + "@02@ casts @05@SHATTER@02@"
+                SendDuelSpellEvent DuelTargetConnId, TempStr, 148, PageChanName, n22
+              case 1
+                TempStr = "@09@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ casts @0A@PINCH REAL HARD@02@ on @0F@" + OtherPlayer.Name + "@02@"
+                PageChanName = "@0F@  " + Player.Name + "@02@ casts @04@PINCH REAL HARD@02@"
+                SendDuelSpellEvent DuelTargetConnId, TempStr, 148, PageChanName, n22
+              case 2
+                goto DuelMainLoop
+              case 4
+                goto DuelMainLoop
+              case 6
+                goto DuelMainLoop
+              case else
+                SendDuelEvent DuelTargetConnId, Str(n22), 140
+            end select
+            if n22 < 1 then
+              print "@02@  You miss @0F@"; OtherPlayer.Name; "@02@ completely!"
+              print
+              IsMyDuelTurn = False
+              goto DuelMainLoop
+            else
+              print "@02@  You hit@0A@ "; OtherPlayer.Name; "@02@ for@0A@ "; FormatNumber(n22); "@02@ damage!"
+              print
+              OtherPlayer.HitPoints = OtherPlayer.HitPoints - n22
+              if OtherPlayer.HitPoints < 1 then
+                Player.HasFairy = False
+                Player.OnNow = True
+                ActiveDuelConnId = 0
+                print "@0F@  You have killed "; OtherPlayer.Name; "!"
+                print
+                print "@02@  You receive @0F@"; FormatNumber(OtherPlayer.GoldInHand); "@02@ gold, and @0F@"; FormatNumber(Int(OtherPlayer.Experience / 2.0)); "@02@ experience!"
+                print
+                print "  [32mThe roaring approval of the crowd is music to your ears.  It's days like this"
+                print "  that make it [1;37mALL [0;32mworth it."
+                print
+                print "  You carefully sheath your [1m"; Player.Weapon; " [0;32mand sit back down at the bar, smiling."
+                print
+                if Player.GoldInHand + OtherPlayer.GoldInHand >= Player.GoldInHand then
+                  Player.GoldInHand = Player.GoldInHand + OtherPlayer.GoldInHand
+                end if
+                Inc Player.PlayerKills
+                if Player.Experience + Int(OtherPlayer.Experience / 2.0) >= Player.Experience then
+                  Player.Experience = Player.Experience + Int(OtherPlayer.Experience / 2.0)
+                end if
+                Player.HasFairy = False
+                SavePlayer
+                Delay 0.5
+                DuelBroadcastMsg = "@09@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ has @04@killed@05@ " + OtherPlayer.Name + "@0F@! " + "@09@Û²±°@02@"
+                SendChatPacket 69, DuelBroadcastMsg
+                DuelBroadcastMsg = "@09@°±²Û@02@" + "@0F@ " + Player.Name + "@02@ has @04@killed@05@ " + OtherPlayer.Name + "@02@ online! " + "@09@Û²±°@02@"
+                AWRITELOG DuelBroadcastMsg
+                goto DuelCleanup
+              end if
+              IsMyDuelTurn = False
+              goto DuelMainLoop
+            end if
+          else
+            print
+            print "@02@  I know your excited to kill, but relax its not your turn yet.."
+            goto DuelMainLoop
+          end if
+          exit do
+        end if
+        if s23 = "Y" then
+          print
+          TempStr = INKEYMASK("@02@ Yell what@0A@:@0F@", 70, False, True)
+          SendDuelEvent DuelTargetConnId, TempStr, 145
+          print
+          goto DuelMainLoop
+          exit do
+        end if
+        if s23 = "R" then
+          if IsMyDuelTurn then
+            SendDuelEvent DuelTargetConnId, "Im Running!!", 135
+            goto DuelSurrender
+          else
+            print
+            print "@02@  Sure, hit and run.. do you have no honor?"
+            goto DuelMainLoop
+          end if
+          exit do
+        end if
+        if s23 = "**TURN**" then
+          IsMyDuelTurn = True
+          goto DuelMainLoop
+          exit do
+        end if
+        if s23 = "**RUN**" then
+          print
+          print "[32mInstead of attacking you, [1m"; OtherPlayer.Name; " [0;32mhas fallen to the ground in front of you!"
+          print
+          print "[1m""Spare me!"""
+          print
+          print "[0;32mYou decide you might as well [1;37m- [0;32mto the obvious disappointment of the blood"
+          print "thirsty mob before you."
+          print
+          print "[1;37mYOU HAVE WON THIS BATTLE.  [0;32mBut since no one [31mdied[32m, only respect is gained."
+          print
+          close
+          DuelActive = False
+          Player.HasFairy = False
+          Player.OnNow = True
+          SavePlayer
+          redim ChatRoster(0)
+          goto DuelExit
+          exit do
+        end if
+        if s23 = "!!HIT!!" then
+          IsMyDuelTurn = True
+          n20 = n21
+          if n20 < 1 then
+            n20 = 0
+          end if
+          Player.HitPoints = Player.HitPoints - n20
+          if Player.HitPoints < 1 then
+            Player.HitPoints = 0
+            CloseChannel(LordPageChan)
+            Player.OnNow = False
+            Player.HasFairy = False
+            Player.IsDead = True
+            Player.GoldInHand = 0
+            Player.Experience = Int(Player.Experience * 0.9)
+            if Player.Experience < 1 then
+              Player.Experience = 1
+            end if
+            Player.OnNow = False
+            Player.HitPoints = 0
+            Player.IsDead = True
+            Player.HasFairy = False
+            SavePlayer
+            close
+            print "[0m  [32mYou clutch at your throat.  Breathing suddenly seems like a monumental"
+            print "task.  The sounds of the crowd around you begin to blur."
+            print
+            print "[1mYou fall to the ground."
+            print
+            print "[0;32mYou realize you are staring at a wooden rafter just before the scene swims"
+            print "into a blackness that you can't quite escape."
+            print
+            print "[31mYOU HAVE BEEN KILLED IN FRONT OF EVERYONE."
+            print
+            MorePrompt
+            end
+          end if
+          goto DuelMainLoop
+          exit do
+        end if
+        if s23 = "**HIT**" then
+          IsMyDuelTurn = True
+          n20 = n21
+          if n20 < 1 then
+            print
+            print "@0F@  ** @0A@"; OtherPlayer.Name; "@02@ misses you Completely!@0F@ **"
+            print
+            goto DuelMainLoop
+          else
+            print
+            print "@04@  **@0A@ "; OtherPlayer.Name; "@02@ hits with a@0A@ "; OtherPlayer.Weapon; "@02@ for@04@ "; FormatNumber(n20); "@02@ damage!@04@ **"
+            print
+          end if
+          Player.HitPoints = Player.HitPoints - n20
+          if Player.HitPoints < 1 then
+            Player.HitPoints = 0
+            CloseChannel(LordPageChan)
+            Player.OnNow = False
+            Player.HasFairy = False
+            Player.IsDead = True
+            print "[0m  [32mYou clutch at your throat.  Breathing suddenly seems like a monumental"
+            print "task.  The sounds of the crowd around you begin to blur."
+            print
+            print "[1mYou fall to the ground."
+            print
+            print "[0;32mYou realize you are staring at a wooden rafter just before the scene swims"
+            print "into a blackness that you can't quite escape."
+            print
+            print "[31mYOU HAVE BEEN KILLED IN FRONT OF EVERYONE."
+            print
+            Player.GoldInHand = 0
+            Player.Experience = Int(Player.Experience * 0.9)
+            if Player.Experience < 1 then
+              Player.Experience = 1
+            end if
+            Player.OnNow = False
+            Player.HitPoints = 0
+            Player.IsDead = True
+            Player.HasFairy = False
+            SavePlayer
+            MorePrompt
+            end
+          end if
+          goto DuelMainLoop
+          exit do
+        end if
+        print
+        print "@02@  Stop your snivling and fight!"
+      loop
+      goto DuelEnded
+    DuelSurrender:
+      print
+      print "[32mYou throw down your [1m"; Player.Weapon; "[0;32m."
+      print
+      print "[1m""Spare me!"" [0;32myou scream in terror."
+      print
+      print "The crowd gasps in horror [1;37m- [0;32myou have marred your honor this day."
+      print
+      print "[1m"; OtherPlayer.Name; " [0;32mdecides to let you live."
+      print
+      print "[31mNOTHING LOST [1;37m- [0;31mEXCEPT YOUR SELF RESPECT."
+      print
+      print "[1;32mYou sneak off into a corner to hide your face in shame."
+    DuelEnded:
+      goto DuelCleanup
+  end select
+DuelCleanup:
+  DuelActive = False
+  Player.HasFairy = False
+  Player.OnNow = True
+  SavePlayer
+DuelExit:
+  ActiveDuelConnId = 0
+  redim ChatRoster(0)
+  SendChatPacket 5, "Were here.."
+end sub
+
+' Broadcasts a /G global page message to all players in the realm.
+sub ShowPageResult(PageText as string)
+  PageText = NOAT(PageText)
+  PageText = ExpandDisplayMacros(PageText, 0)
+  PageText = LORDTOAT(PageText)
+  if DisplayLength(PageText) > 2 then
+    SendNodeMessage 3, PageText
+    print "@05@[@0F@Page Sent@05@]"
+  else
+    print "@05@[@0F@Too Short to Send Page@05@]"
+  end if
+end sub

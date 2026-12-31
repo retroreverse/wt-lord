@@ -1,0 +1,9 @@
+LIBRARY msvcrt.dll
+EXPORTS
+printf
+strtoul
+strcmp
+fflush
+memcpy
+memset
+__getmainargs
